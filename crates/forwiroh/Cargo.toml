@@ -14,7 +14,7 @@ blake3 = "1"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring"] }
+iroh = { version = "=1.6.0", default-features = false, features = ["tls-ring"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 base64 = "0.23"
 getrandom = "0.4"
@@ -24,20 +24,16 @@ ipnet = { version = "2", features = ["serde"] }
 fast-socks5 = "1"
 bytes = "1"
 futures-util = "0.3"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 netstack-smoltcp = "=0.2.5"
 etherparse = "0.21"
 socket2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tun = { version = "0.8", features = ["async"] }
-
-# Iroh's netdev 0.46 still uses iOS declarations removed in libc 0.2.190.
-[target.'cfg(target_os = "ios")'.dependencies]
-libc = "=0.2.189"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
