@@ -26,12 +26,13 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::{Semaphore, broadcast, oneshot},
     task::JoinSet,
-    time::timeout,
+    time::{Instant, timeout, timeout_at},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 pub const MAX_TUNNELS: usize = 64;
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const PRE_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) type Streams = (SendStream, RecvStream);
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -167,6 +168,11 @@ struct Pending {
     peer: Peer,
     answer: oneshot::Sender<bool>,
 }
+struct PairProposal {
+    id: String,
+    expires: u64,
+    peer: Peer,
+}
 #[derive(Clone)]
 pub(crate) struct Tunnel {
     pub peer: String,
@@ -203,6 +209,9 @@ pub struct Node {
     pub(crate) cancel: CancellationToken,
     pub(crate) tasks: TaskTracker,
     events: broadcast::Sender<Value>,
+    // Iroh only exposes the authenticated peer ID after the handshake.
+    handshake_limit: Arc<Semaphore>,
+    unpaired_limit: Semaphore,
     connection_limit: Arc<Semaphore>,
     pub(crate) stream_limit: Arc<Semaphore>,
 }
@@ -298,6 +307,8 @@ impl Node {
             cancel: CancellationToken::new(),
             tasks: TaskTracker::new(),
             events,
+            handshake_limit: Arc::new(Semaphore::new(8)),
+            unpaired_limit: Semaphore::new(4),
             connection_limit: Arc::new(Semaphore::new(if cfg!(target_os = "ios") {
                 8
             } else {
@@ -526,20 +537,21 @@ impl Node {
                         }
                         break;
                     };
-                    let Ok(permit) = self.connection_limit.clone().try_acquire_owned() else {
+                    let Ok(permit) = self.handshake_limit.clone().try_acquire_owned() else {
                         incoming.refuse();
-                        self.emit(json!({"event":"connection_error","stage":"connection_limit","error":"connection limit reached"}));
+                        self.emit(json!({"event":"connection_error","stage":"handshake","error":"handshake limit reached"}));
                         continue;
                     };
                     let n = self.clone();
                     self.tasks.spawn(async move {
-                        let _permit = permit;
+                        let deadline = Instant::now() + PRE_AUTH_TIMEOUT;
                         let result = tokio::select! {
                             _ = n.cancel.cancelled() => return,
-                            result = timeout(SETUP_TIMEOUT, incoming) => result
+                            result = timeout_at(deadline, incoming) => result
                                 .context("incoming handshake timed out")
                                 .and_then(|result| result.context("incoming handshake failed")),
                         };
+                        drop(permit);
                         let connection = match result {
                             Ok(connection) => connection,
                             Err(error) => {
@@ -547,7 +559,7 @@ impl Node {
                                 return;
                             }
                         };
-                        if let Err(error) = n.clone().incoming(connection.clone()).await {
+                        if let Err(error) = n.clone().incoming(connection.clone(), deadline).await {
                             connection.close(1u32.into(), b"request rejected");
                             let stage = error.downcast_ref::<Rejection>().map_or("stream_setup", |e| e.stage("pairing"));
                             n.emit(json!({"event":"connection_error","peer":connection.remote_id().to_string(),"stage":stage,"error":format!("{error:#}")}));
@@ -557,30 +569,55 @@ impl Node {
             }
         }
     }
-    async fn incoming(self: Arc<Self>, conn: Connection) -> Result<()> {
+    async fn incoming(self: Arc<Self>, conn: Connection, deadline: Instant) -> Result<()> {
         let peer = conn.remote_id().to_string();
         if !self.store.lock().unwrap().state.peers.contains_key(&peer) {
-            let (mut send, mut recv) = timeout(SETUP_TIMEOUT, conn.accept_bi()).await??;
-            let request: Request = timeout(SETUP_TIMEOUT, wire::read(&mut recv)).await??;
-            let outcome = tokio::select! { _ = self.cancel.cancelled() => bail!("stopping"), _ = conn.closed() => bail!("disconnected"), r = self.pair_request(&conn, request) => r };
-            let (reply, rejection) = match outcome {
-                Ok(v) => (Reply::ok(v), None),
-                Err(error) => (Reply::rejected(&error), Some(error)),
-            };
-            timeout(SETUP_TIMEOUT, wire::write(&mut send, &reply)).await??;
-            send.finish()?;
-            if let Some(error) = rejection {
-                // Closing the QUIC connection can discard the queued reply.
-                tokio::select! {
-                    _ = self.cancel.cancelled() => {},
-                    _ = timeout(Duration::from_secs(2), send.stopped()) => {},
-                }
-                return Err(error);
+            self.accept_pair(&conn, deadline).await?;
+            if conn.close_reason().is_some() {
+                return Ok(());
             }
         }
-        self.clone().serve_connection(conn).await
+        let Ok(_permit) = self.connection_limit.clone().try_acquire_owned() else {
+            conn.close(1u32.into(), b"connection limit reached");
+            self.emit(json!({"event":"connection_error","peer":peer,"stage":"connection_limit","error":"connection limit reached"}));
+            return Ok(());
+        };
+        self.register(&conn)?;
+        self.connection_loop(conn).await
     }
-    async fn pair_request(&self, conn: &Connection, request: Request) -> Result<Value> {
+    async fn accept_pair(&self, conn: &Connection, deadline: Instant) -> Result<()> {
+        let _permit = self
+            .unpaired_limit
+            .try_acquire()
+            .context("unpaired connection limit reached")?;
+        let (mut send, mut recv) = timeout_at(deadline, conn.accept_bi()).await??;
+        let request = timeout_at(deadline, wire::read(&mut recv)).await??;
+        let (outcome, reply_deadline) = match self.pair_proposal(conn, request) {
+            Ok(proposal) => {
+                let outcome = tokio::select! {
+                    _ = self.cancel.cancelled() => bail!("stopping"),
+                    _ = conn.closed() => bail!("disconnected"),
+                    result = self.approve_pair(proposal) => result,
+                };
+                (outcome, Instant::now() + SETUP_TIMEOUT)
+            }
+            Err(error) => (Err(error), deadline),
+        };
+        let (reply, result) = match outcome {
+            Ok(data) => (Reply::ok(data), Ok(())),
+            Err(error) => (Reply::rejected(&error), Err(error)),
+        };
+        timeout_at(reply_deadline, wire::write(&mut send, &reply)).await??;
+        send.finish()?;
+        // Closing the connection can discard a reply that has not been acknowledged.
+        let ack_deadline = reply_deadline.min(Instant::now() + Duration::from_secs(2));
+        tokio::select! {
+            _ = self.cancel.cancelled() => {},
+            _ = timeout_at(ack_deadline, send.stopped()) => {},
+        }
+        result
+    }
+    fn pair_proposal(&self, conn: &Connection, request: Request) -> Result<PairProposal> {
         let Request::Pair {
             id,
             secret,
@@ -609,11 +646,18 @@ impl Node {
             invites.remove(&id).unwrap().expires
         };
         let peer = Peer {
-            name: name.clone(),
+            name,
             device,
             addr,
             policy: self.pairing_policy.lock().unwrap().clone(),
         };
+        Ok(PairProposal { id, expires, peer })
+    }
+    async fn approve_pair(
+        &self,
+        PairProposal { id, expires, peer }: PairProposal,
+    ) -> Result<Value> {
+        let peer_id = peer.addr.id.to_string();
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(
             id.clone(),
@@ -623,7 +667,7 @@ impl Node {
             },
         );
         let _pending = PendingGuard(&self.pending, id.clone());
-        self.emit(json!({"event":"pair_request","id":id,"name":name,"peer":peer_id}));
+        self.emit(json!({"event":"pair_request","id":id,"name":peer.name,"peer":peer_id}));
         let result = timeout(
             Duration::from_secs(120.min(expires.saturating_sub(pairing::now()))),
             rx,
@@ -828,10 +872,6 @@ impl Node {
         self.emit(json!({"event":"connected","peer":conn.remote_id().to_string()}));
         Ok(())
     }
-    async fn serve_connection(self: Arc<Self>, conn: Connection) -> Result<()> {
-        self.register(&conn)?;
-        self.connection_loop(conn).await
-    }
     async fn connection_loop(self: Arc<Self>, conn: Connection) -> Result<()> {
         let mut streams = JoinSet::new();
         let mut paths = conn.paths_stream();
@@ -939,7 +979,11 @@ impl Node {
                 }
                 Request::Vpn { routes, session } => return self.accept_vpn(conn.clone(), p.policy, routes, session, send, recv).await,
                 request @ Request::Pair { .. } => {
-                    let data = Self::checked(&mut send, self.pair_request(&conn, request).await).await?;
+                    let result = match self.pair_proposal(&conn, request) {
+                        Ok(proposal) => self.approve_pair(proposal).await,
+                        Err(error) => Err(error),
+                    };
+                    let data = Self::checked(&mut send, result).await?;
                     wire::write(&mut send, &Reply::ok(data)).await?;
                     send.finish()?;
                 }
@@ -1255,5 +1299,59 @@ fn connection_path(conn: &Connection) -> &'static str {
         "direct"
     } else {
         "relay"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn full_unpaired_pool_leaves_capacity_for_paired_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = Node::open(dir.path(), "node", None, TransportMode::LocalOnly)
+            .await
+            .unwrap();
+        let _unpaired = node
+            .unpaired_limit
+            .try_acquire_many(node.unpaired_limit.available_permits() as u32)
+            .unwrap();
+
+        for (name, incoming) in [("incoming", true), ("outgoing", false)] {
+            let peer_dir = tempfile::tempdir().unwrap();
+            let peer = Node::open(peer_dir.path(), name, None, TransportMode::LocalOnly)
+                .await
+                .unwrap();
+            for (local, remote) in [(&node, &peer), (&peer, &node)] {
+                let addr = remote.endpoint.addr();
+                local
+                    .store
+                    .lock()
+                    .unwrap()
+                    .update(|state| {
+                        state.peers.insert(
+                            addr.id.to_string(),
+                            Peer {
+                                name: remote.endpoint.id().to_string(),
+                                device: "test".into(),
+                                addr,
+                                policy: Policy::default(),
+                            },
+                        );
+                    })
+                    .unwrap();
+            }
+            let (caller, remote) = if incoming {
+                (&peer, &node)
+            } else {
+                (&node, &peer)
+            };
+            caller
+                .services(&remote.endpoint.id().to_string())
+                .await
+                .unwrap();
+            peer.shutdown().await;
+        }
+        node.shutdown().await;
     }
 }
