@@ -278,9 +278,13 @@ newer. Replace `X.Y.Z` with the release version in these commands.
 ./version.sh X.Y.Z
 # Write docs/releases/X.Y.Z.md.
 ./version.sh --check
+git add Cargo.toml Cargo.lock apps/android/app/build.gradle apps/gtk/meson.build \
+  apps/ios/Forwiroh/Info.plist apps/ios/PacketTunnel/Info.plist \
+  apps/macos/Forwiroh/Info.plist docs/releases/X.Y.Z.md
+git commit -m "Release X.Y.Z"
 git tag -a vX.Y.Z -m "Forwiroh X.Y.Z"
 git push origin main
-git push origin --tags
+git push origin vX.Y.Z
 ```
 
 The tag must match the workspace version. The SwiftPM workflow builds and tests
