@@ -90,6 +90,9 @@ jobs:
           if [[ "$RUST_TARGET" == *windows* ]]; then extension=.exe; fi
           python3 scripts/cli-portable-smoke.py "target/$RUST_TARGET/$FORWIROH_CLI_PROFILE/forwiroh$extension"
           cargo test --locked -p forwiroh --test foundation --target "$RUST_TARGET"
+      - name: Test Windows control pipe ownership
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p forwiroh --lib --target '${{ matrix.target }}' windows::tests::control_pipe_owner_must_match
       - name: Full Unix CLI integration
         if: runner.os != 'Windows' && !contains(matrix.target, 'android')
         run: python3 scripts/cli-smoke.py 'target/${{ matrix.target }}/${{ env.FORWIROH_CLI_PROFILE }}/forwiroh'

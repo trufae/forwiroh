@@ -105,7 +105,10 @@ pub use android::*;
 #[cfg(windows)]
 mod windows {
     use super::*;
-    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::{
+        hash::{DefaultHasher, Hash, Hasher},
+        os::windows::io::AsHandle,
+    };
     use tokio::net::windows::named_pipe::{
         ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
     };
@@ -120,7 +123,7 @@ mod windows {
     }
 
     fn server(name: &str, first: bool) -> io::Result<NamedPipeServer> {
-        let security = forwiroh::windows::OwnerSecurity::new()?;
+        let security = forwiroh::windows::OwnerSecurity::for_control_pipe()?;
         let mut attributes = security.attributes();
         // SAFETY: the security descriptor and attributes remain valid throughout
         // CreateNamedPipe; Windows copies the descriptor into the pipe object.
@@ -159,7 +162,10 @@ mod windows {
         tokio::time::timeout(forwiroh::wire::SETUP_TIMEOUT, async {
             loop {
                 match ClientOptions::new().open(&name) {
-                    Ok(client) => return Ok(client),
+                    Ok(client) => {
+                        forwiroh::windows::verify_control_pipe_owner(client.as_handle())?;
+                        return Ok(client);
+                    }
                     // ERROR_PIPE_BUSY: the server is preparing its next instance.
                     Err(error) if error.raw_os_error() == Some(231) => {
                         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
