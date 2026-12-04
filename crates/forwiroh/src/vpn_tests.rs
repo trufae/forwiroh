@@ -1,7 +1,7 @@
 //! End-to-end rootless exit tests: real QUIC, IP packets and ordinary sockets.
 use crate::{
     Node, TransportMode,
-    store::{Peer, Policy},
+    store::{Peer, Policy, VpnPolicy},
     vpn::{self, VpnLink},
 };
 use smoltcp::{
@@ -275,20 +275,39 @@ async fn rootless_vpn_tcp_udp_ipv6_virtual_hosts_policy_and_revocation() {
         .err()
         .unwrap();
     assert!(error.to_string().contains("VPN not authorized"));
-    server.set_policy(&phone, Policy::default()).unwrap();
+    let host = "10.250.0.1".parse().unwrap();
+    let mut grants = routes.clone();
+    grants.extend([
+        ipnet::IpNet::from(IpAddr::V4(host)),
+        ipnet::IpNet::from(IpAddr::V6(vpn::ipv6(host))),
+    ]);
+    server
+        .set_policy(
+            &phone,
+            Policy {
+                vpn: Some(VpnPolicy {
+                    routes: grants,
+                    local_ip: host,
+                    peer_ip: "10.250.0.2".parse().unwrap(),
+                    tun: String::new(),
+                }),
+                ..Policy::default()
+            },
+        )
+        .unwrap();
     let mut link = client
         .vpn_with_transport(&peer, routes, true)
         .await
         .unwrap();
     let (tcp4, udp4, t4, u4) = echoes("127.0.0.1:0").await;
     let (tcp6, udp6, t6, u6) = echoes("[::1]:0").await;
-    // Arbitrary destinations use normal server egress; the virtual server host
-    // maps to its localhost, including unprivileged services.
-    tcp_roundtrip(&client, &mut link, tcp4, 45001).await;
+    // Explicit host grants let both virtual server addresses reach localhost.
     let virtual_tcp = SocketAddr::new(link.remote_ip.into(), tcp4.port());
     tcp_roundtrip(&client, &mut link, virtual_tcp, 45002).await;
-    tcp_roundtrip(&client, &mut link, tcp6, 45003).await;
-    udp_roundtrip(&client, &mut link, udp4).await;
+    let virtual_tcp = SocketAddr::new(vpn::ipv6(link.remote_ip).into(), tcp6.port());
+    tcp_roundtrip(&client, &mut link, virtual_tcp, 45003).await;
+    let virtual_udp = SocketAddr::new(link.remote_ip.into(), udp4.port());
+    udp_roundtrip(&client, &mut link, virtual_udp).await;
     let virtual_udp = SocketAddr::new(vpn::ipv6(link.remote_ip).into(), udp6.port());
     udp_roundtrip(&client, &mut link, virtual_udp).await;
     // A normal forward is also exposed on the phone's virtual host by the same

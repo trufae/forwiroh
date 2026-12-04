@@ -1,6 +1,7 @@
 //! Authenticated IP packets over QUIC datagrams, with a rootless TCP/UDP exit.
 use crate::{
     Node,
+    exit::ExitMode,
     node::{Reply, Request},
     store::{Policy, VpnPolicy},
     wire,
@@ -399,7 +400,10 @@ impl Node {
             let id = session.clone();
             let stop = cancel.clone();
             self.tasks.spawn(async move {
-                if let Err(e) = n.socket_exit(&id, local_rx, FORWARD_IP, true, stop).await {
+                if let Err(e) = n
+                    .socket_exit(&id, local_rx, FORWARD_IP, ExitMode::LocalForward, stop)
+                    .await
+                {
                     n.emit(json!({"event":"vpn_error","error":e.to_string()}));
                     let _ = n.vpn_stop(&id);
                 }
@@ -547,7 +551,8 @@ impl Node {
             let backend = async {
                 #[cfg(target_os = "linux")]
                 if let Some(device) = device { return self.pump_tun(&session, device, packets).await; }
-                self.socket_exit(&session, packets, p.local_ip, false, cancel.clone()).await
+                let mode = ExitMode::for_peer(&p.routes, p.local_ip);
+                self.socket_exit(&session, packets, p.local_ip, mode, cancel.clone()).await
             };
             let mut recv = recv; let mut byte = [0];
             tokio::select! { r = backend => r, _ = recv.read(&mut byte) => Ok(()), _ = conn.closed() => Ok(()), _ = cancel.cancelled() => Ok(()) }

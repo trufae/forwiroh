@@ -11,14 +11,15 @@ it. That is all the server setup needed for the default VPN. Linux and macOS exi
 translate IP packets into ordinary outgoing TCP and UDP sockets using smoltcp.
 There is no server TUN, raw socket, root, CAP_NET_ADMIN, IP forwarding, firewall
 change or NAT rule. The exit can reach the destinations its operating system and
-network permit, including services on server localhost. IPv6 destinations need
-working IPv6 on the server; IPv4 works independently.
+network permit. IPv6 destinations need working IPv6 on the server; IPv4 works
+independently.
 
 Paired access is open by default, including VPN, and requests are logged. Unpaired
 devices cannot start a VPN. A saved policy with `restricted: true` still requires
 an explicit `vpn` grant. Revoke/disconnect or changing a policy closes live sessions
-and their sockets. To restrict a rootless exit, grant permitted routes, including
-the two virtual hosts if using the iPhone ports-only mode:
+and their sockets. To restrict a rootless exit, grant permitted routes. The
+following policy grants access to the server's IPv4 virtual host, the iPhone's
+forwarding address, and a LAN subnet:
 
 ```json
 {
@@ -37,6 +38,11 @@ Omitting `tun` selects the rootless exit. An explicit VPN policy's route list is
 an upper bound even when `restricted` is false. VPN grants are route grants;
 the separate SOCKS port filters do not restrict VPN traffic.
 
+Access to server localhost requires an exact route in the server's VPN policy
+for the virtual host, such as `10.250.0.1/32` or `fd00:fa::afa:1/128`. The two
+grants control their respective IP families. Broader routes allow other traffic
+in the subnet. Use the virtual host address to reach localhost services.
+
 ## iPhone
 
 Open the paired server, then VPN. Choose either:
@@ -52,7 +58,7 @@ The virtual hosts are:
 
 | Address | Destination |
 | --- | --- |
-| `10.250.0.1:port` | `localhost:port` on the server, e.g. `10.250.0.1:22` for SSH |
+| `10.250.0.1:port` | `localhost:port` on the server when granted by its VPN policy |
 | `10.250.0.3:port` | A listener/forward on this iPhone, e.g. `10.250.0.3:2222` |
 
 For example, create the forward `iPhone localhost:2222 → server localhost:22`,

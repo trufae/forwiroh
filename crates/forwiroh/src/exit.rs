@@ -6,6 +6,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use etherparse::{IpFragOffset, IpNumber, PacketBuilder, defrag::IpDefragBuf};
 use futures_util::{SinkExt, StreamExt};
+use ipnet::IpNet;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -24,15 +25,42 @@ type Flow = (SocketAddr, SocketAddr);
 const FLOW_LIMIT: usize = 64;
 const UDP_IDLE: Duration = Duration::from_secs(120);
 
+#[derive(Clone, Copy)]
+pub(crate) enum ExitMode {
+    LocalForward,
+    Peer { host_v4: bool, host_v6: bool },
+}
+
+impl ExitMode {
+    pub(crate) fn for_peer(grants: &[IpNet], host: Ipv4Addr) -> Self {
+        Self::Peer {
+            host_v4: grants.contains(&IpNet::from(IpAddr::V4(host))),
+            host_v6: grants.contains(&IpNet::from(IpAddr::V6(vpn::ipv6(host)))),
+        }
+    }
+
+    fn allows_destination(self, ip: IpAddr, host: Ipv4Addr) -> bool {
+        let Self::Peer { host_v4, host_v6 } = self else {
+            return true;
+        };
+        match ip {
+            IpAddr::V4(addr) if addr == host => host_v4,
+            IpAddr::V6(addr) if addr == vpn::ipv6(host) => host_v6,
+            _ => !ip.is_loopback() && !ip.is_unspecified() && ip == ip.to_canonical(),
+        }
+    }
+}
+
 impl Node {
     pub(crate) async fn socket_exit(
         self: &Arc<Self>,
         id: &str,
         mut incoming: mpsc::Receiver<Vec<u8>>,
         host: Ipv4Addr,
-        local: bool,
+        mode: ExitMode,
         cancel: CancellationToken,
     ) -> Result<()> {
+        let local = matches!(mode, ExitMode::LocalForward);
         let (stack, runner, udp, tcp) = netstack_smoltcp::StackBuilder::default()
             .enable_tcp(true)
             .enable_udp(true)
@@ -74,10 +102,12 @@ impl Node {
                 p = incoming.recv() => {
                     let Some(p) = p else {break};
                     let Ok(Some(p)) = fragments.packet(p) else {continue};
+                    let Ok((source, destination)) = vpn::validate_packet(&p) else {continue};
+                    if !mode.allows_destination(destination, host) {continue;}
                     // smoltcp's transparent listener creates sockets on SYN. Bound
                     // allocations here, and discard retransmitted SYNs (the stack
                     // retransmits SYN-ACK itself) instead of creating duplicates.
-                    let syn = tcp_syn(&p);
+                    let syn = tcp_syn(&p, source, destination);
                     if let Some(flow) = syn {
                         if tcp_flows.contains_key(&flow) || tcp_flows.len() >= FLOW_LIMIT {continue;}
                         tcp_flows.insert(flow, Instant::now());
@@ -182,8 +212,7 @@ fn destination_on_host(mut address: SocketAddr, host: Ipv4Addr) -> SocketAddr {
     }
     address
 }
-fn tcp_syn(p: &[u8]) -> Option<Flow> {
-    let (src, dst) = vpn::validate_packet(p).ok()?;
+fn tcp_syn(p: &[u8], src: IpAddr, dst: IpAddr) -> Option<Flow> {
     let (offset, protocol) = if p[0] >> 4 == 4 {
         (20, p[9])
     } else {
@@ -332,6 +361,31 @@ pub(crate) fn fragment_packet(packet: Vec<u8>, id: u32) -> Result<Vec<Vec<u8>>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_exit_requires_exact_host_grants_for_each_family() {
+        let host = Ipv4Addr::new(10, 250, 0, 1);
+        let v4 = IpAddr::V4(host);
+        let v6 = IpAddr::V6(vpn::ipv6(host));
+        let routes = ["10.0.0.0/8".parse().unwrap(), "::/0".parse().unwrap()];
+        let mode = ExitMode::for_peer(&routes, host);
+        assert!(!mode.allows_destination(v4, host));
+        assert!(!mode.allows_destination(v6, host));
+        assert!(mode.allows_destination("10.0.0.5".parse().unwrap(), host));
+        assert!(mode.allows_destination("2001:db8::1".parse().unwrap(), host));
+
+        let mode = ExitMode::for_peer(&[IpNet::from(v4)], host);
+        assert!(mode.allows_destination(v4, host));
+        assert!(!mode.allows_destination(v6, host));
+
+        let mode = ExitMode::for_peer(&[IpNet::from(v6)], host);
+        assert!(!mode.allows_destination(v4, host));
+        assert!(mode.allows_destination(v6, host));
+        for ip in ["127.0.0.1", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1"] {
+            assert!(!mode.allows_destination(ip.parse().unwrap(), host));
+        }
+    }
+
     #[test]
     fn udp_fragment_roundtrip_both_families_and_empty_datagrams() {
         for (src, dst) in [

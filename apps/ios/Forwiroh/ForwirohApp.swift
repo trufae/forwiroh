@@ -436,7 +436,7 @@ struct VPNView: View {
             }
             Section("Port forwarding in the background") {
                 Text("Existing forwards move into the VPN extension. New connections survive switching apps; existing streams reconnect once when VPN starts.").font(.footnote)
-                Text("10.250.0.1:port → localhost:port on the server\n10.250.0.3:port → a forwarded port on this iPhone").font(.callout.monospaced()).textSelection(.enabled)
+                Text("10.250.0.1:port → localhost:port with a server VPN grant\n10.250.0.3:port → a forwarded port on this iPhone").font(.callout.monospaced()).textSelection(.enabled)
             }
             if model.vpnRunning { Button("Disconnect") { model.stopVPN() } }
             else {
