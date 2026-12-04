@@ -44,6 +44,72 @@ async fn pairing_policy_applies_before_either_peer_can_access_services() {
     home.shutdown().await;
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn pairing_policy_changes_invalidate_pending_and_queued_approvals() {
+    let (_a, _b, home, phone) = nodes().await;
+    let original = Policy::default();
+    let restricted = Policy {
+        restricted: true,
+        ..Default::default()
+    };
+
+    for approve_before_change in [false, true] {
+        home.set_pairing_policy(original.clone()).unwrap();
+        let invite = home.invitation().unwrap();
+        let uri = invite.uri().unwrap();
+        let mut events = home.subscribe();
+        let initiator = phone.clone();
+        let task = tokio::spawn(async move { initiator.pair(&uri, "test").await });
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if events.recv().await.unwrap()["event"] == "pair_request" {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        home.set_pairing_policy(original.clone()).unwrap();
+        assert_eq!(home.pending()[0]["id"], invite.id);
+        if approve_before_change {
+            // Both policy changes run before the queued approval can be saved.
+            home.approve(&invite.id, true).unwrap();
+        }
+        home.set_pairing_policy(restricted.clone()).unwrap();
+        if approve_before_change {
+            home.set_pairing_policy(original.clone()).unwrap();
+        }
+        assert!(home.pending().as_array().unwrap().is_empty());
+        assert!(home.approve(&invite.id, true).is_err());
+        let error = timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "pairing policy changed. Create a new invitation"
+        );
+        assert!(home.snapshot()["peers"].as_array().unwrap().is_empty());
+        assert!(phone.snapshot()["peers"].as_array().unwrap().is_empty());
+        assert_eq!(
+            phone
+                .pair(&invite.uri().unwrap(), "test")
+                .await
+                .unwrap_err()
+                .to_string(),
+            "invitation unavailable"
+        );
+    }
+
+    home.set_pairing_policy(restricted).unwrap();
+    let home_id = pair(&home, &phone).await;
+    assert_eq!(phone.services(&home_id).await.unwrap()["restricted"], true);
+    phone.shutdown().await;
+    home.shutdown().await;
+}
+
 #[tokio::test]
 async fn pairing_requires_approval_and_is_single_use() {
     let (_a, _b, home, phone) = nodes().await;

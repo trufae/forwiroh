@@ -44,7 +44,7 @@ mod policy_contract_tests {
     }
 }
 
-#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     /// Paired peers may access any TCP destination unless restrictions are enabled.
@@ -105,7 +105,7 @@ impl Policy {
         Ok(())
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VpnPolicy {
     pub routes: Vec<IpNet>,

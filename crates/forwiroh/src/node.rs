@@ -33,6 +33,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 pub const MAX_TUNNELS: usize = 64;
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 const PRE_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+const PAIRING_POLICY_CHANGED: &str = "pairing policy changed. Create a new invitation";
 pub(crate) type Streams = (SendStream, RecvStream);
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -158,20 +159,32 @@ impl Drop for PairConnection {
         self.0.close(0u32.into(), b"pairing finished");
     }
 }
-struct PendingGuard<'a>(&'a Mutex<HashMap<String, Pending>>, String);
+#[derive(Default)]
+struct PairingApprovals {
+    policy: Arc<Policy>,
+    pending: HashMap<String, Pending>,
+}
+struct PendingGuard<'a>(&'a Mutex<PairingApprovals>, String);
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
-        self.0.lock().unwrap().remove(&self.1);
+        self.0.lock().unwrap().pending.remove(&self.1);
     }
+}
+enum PairingDecision {
+    Approved,
+    Rejected,
+    PolicyChanged,
 }
 struct Pending {
     peer: Peer,
-    answer: oneshot::Sender<bool>,
+    answer: oneshot::Sender<PairingDecision>,
 }
 struct PairProposal {
     id: String,
     expires: u64,
-    peer: Peer,
+    name: String,
+    device: String,
+    addr: EndpointAddr,
 }
 #[derive(Clone)]
 pub(crate) struct Tunnel {
@@ -199,8 +212,7 @@ pub struct Node {
     pub(crate) store: Mutex<Store>,
     invitations: Mutex<HashMap<String, Invitation>>,
     pairing: Mutex<Option<CancellationToken>>,
-    pairing_policy: Mutex<Policy>,
-    pending: Mutex<HashMap<String, Pending>>,
+    pairing_approvals: Mutex<PairingApprovals>,
     connections: Mutex<HashMap<String, Vec<Connection>>>,
     dialing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) tunnels: Mutex<HashMap<String, Tunnel>>,
@@ -297,8 +309,7 @@ impl Node {
             store: Mutex::new(store),
             invitations: Mutex::default(),
             pairing: Mutex::default(),
-            pairing_policy: Mutex::default(),
-            pending: Mutex::default(),
+            pairing_approvals: Mutex::default(),
             connections: Mutex::default(),
             dialing: Mutex::default(),
             tunnels: Mutex::default(),
@@ -361,30 +372,44 @@ impl Node {
         Ok(invite)
     }
     /// Set permissions for newly paired peers before creating/redeeming invites.
+    /// Changing the policy cancels requests awaiting approval.
     /// Existing peers retain their policy. This setting lasts until shutdown.
     pub fn set_pairing_policy(&self, policy: Policy) -> Result<()> {
         crate::store::check_policy_schema(1)?;
         policy.validate()?;
-        *self.pairing_policy.lock().unwrap() = policy;
+        let mut approvals = self.pairing_approvals.lock().unwrap();
+        if *approvals.policy != policy {
+            approvals.policy = Arc::new(policy);
+            for (_, request) in approvals.pending.drain() {
+                let _ = request.answer.send(PairingDecision::PolicyChanged);
+            }
+        }
         Ok(())
     }
     pub fn cancel_invitation(&self, id: &str) {
         self.invitations.lock().unwrap().remove(id);
-        self.pending.lock().unwrap().remove(id);
+        self.pairing_approvals.lock().unwrap().pending.remove(id);
     }
     pub fn pending(&self) -> Value {
-        Value::Array(self.pending.lock().unwrap().iter().map(|(id,p)| json!({"id":id,"name":p.peer.name,"device":p.peer.device,"peer":p.peer.addr.id.to_string()})).collect())
+        let approvals = self.pairing_approvals.lock().unwrap();
+        Value::Array(approvals.pending.iter().map(|(id,p)| json!({"id":id,"name":p.peer.name,"device":p.peer.device,"peer":p.peer.addr.id.to_string()})).collect())
     }
     pub fn approve(&self, id: &str, approve: bool) -> Result<()> {
+        let decision = if approve {
+            PairingDecision::Approved
+        } else {
+            PairingDecision::Rejected
+        };
         let pending = self
-            .pending
+            .pairing_approvals
             .lock()
             .unwrap()
+            .pending
             .remove(id)
             .context("request no longer pending")?;
         pending
             .answer
-            .send(approve)
+            .send(decision)
             .map_err(|_| anyhow::anyhow!("pairing request expired"))
     }
     pub(crate) fn peer(&self, id: &str) -> Result<Peer> {
@@ -521,7 +546,7 @@ impl Node {
     }
     pub async fn shutdown(&self) {
         self.cancel.cancel();
-        self.pending.lock().unwrap().clear();
+        self.pairing_approvals.lock().unwrap().pending.clear();
         self.endpoint.close().await;
         self.tasks.close();
         self.tasks.wait().await;
@@ -645,40 +670,64 @@ impl Node {
             // Atomic consumption precedes human approval: simultaneous scans cannot both succeed.
             invites.remove(&id).unwrap().expires
         };
-        let peer = Peer {
+        Ok(PairProposal {
+            id,
+            expires,
             name,
             device,
             addr,
-            policy: self.pairing_policy.lock().unwrap().clone(),
-        };
-        Ok(PairProposal { id, expires, peer })
+        })
     }
     async fn approve_pair(
         &self,
-        PairProposal { id, expires, peer }: PairProposal,
+        PairProposal {
+            id,
+            expires,
+            name,
+            device,
+            addr,
+        }: PairProposal,
     ) -> Result<Value> {
-        let peer_id = peer.addr.id.to_string();
+        let peer_id = addr.id.to_string();
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(
-            id.clone(),
-            Pending {
-                peer: peer.clone(),
-                answer: tx,
-            },
-        );
-        let _pending = PendingGuard(&self.pending, id.clone());
-        self.emit(json!({"event":"pair_request","id":id,"name":peer.name,"peer":peer_id}));
+        let (policy, peer) = {
+            let mut approvals = self.pairing_approvals.lock().unwrap();
+            let policy = approvals.policy.clone();
+            let peer = Peer {
+                name,
+                device,
+                addr,
+                policy: (*policy).clone(),
+            };
+            approvals.pending.insert(
+                id.clone(),
+                Pending {
+                    peer: peer.clone(),
+                    answer: tx,
+                },
+            );
+            self.emit(json!({"event":"pair_request","id":id,"name":peer.name,"peer":peer_id}));
+            (policy, peer)
+        };
+        let pending = PendingGuard(&self.pairing_approvals, id);
         let result = timeout(
             Duration::from_secs(120.min(expires.saturating_sub(pairing::now()))),
             rx,
         )
         .await;
-        self.pending.lock().unwrap().remove(&id);
-        ensure!(
-            matches!(result, Ok(Ok(true))),
-            "pairing rejected or timed out"
-        );
+        drop(pending);
+        match result {
+            Ok(Ok(PairingDecision::Approved)) => {}
+            Ok(Ok(PairingDecision::PolicyChanged)) => bail!(PAIRING_POLICY_CHANGED),
+            _ => bail!("pairing rejected or timed out"),
+        }
         {
+            let approvals = self.pairing_approvals.lock().unwrap();
+            // Approval can be queued before a policy change. Keep the check and save atomic.
+            ensure!(
+                Arc::ptr_eq(&policy, &approvals.policy),
+                PAIRING_POLICY_CHANGED
+            );
             let mut store = self.store.lock().unwrap();
             store.check_peer_capacity(&peer_id)?;
             store.update(|s| {
@@ -755,11 +804,12 @@ impl Node {
             let name = data["name"].as_str().context("missing name")?.to_owned();
             pairing::validate_name(&name)?;
             let id = addr.id.to_string();
+            let approvals = self.pairing_approvals.lock().unwrap();
             let peer = Peer {
                 name,
                 device: "computer".into(),
                 addr,
-                policy: self.pairing_policy.lock().unwrap().clone(),
+                policy: (*approvals.policy).clone(),
             };
             let mut store = self.store.lock().unwrap();
             store.check_peer_capacity(&id)?;
