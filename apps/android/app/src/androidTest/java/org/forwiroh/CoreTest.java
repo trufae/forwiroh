@@ -70,16 +70,18 @@ public class CoreTest {
                 pending = (JSONArray)server.command(json("op", "peer_pending")); Thread.sleep(50);
             }
             assertEquals(1, pending.length());
+            assertEquals("No services granted. Grant access after pairing.", pending.getJSONObject(0).getString("access"));
             server.command(json("op", "peer_approve", "id", pending.getJSONObject(0).getString("id"), "accept", true));
             paired.get(20, TimeUnit.SECONDS);
             String serverId = ((JSONObject)server.command(json("op", "status"))).getString("id");
             String clientId = ((JSONObject)client.command(json("op", "status"))).getString("id");
+            server.command(json("op", "peer_allow", "peer", clientId, "service", "echo", "destination", "127.0.0.1:" + echo.getLocalPort()));
             client.command(json("op", "peer_rename", "peer", serverId, "name", "Home 🐱"));
             assertEquals("Home 🐱", ((JSONObject)client.command(json("op", "status"))).getJSONArray("peers").getJSONObject(0).getString("name"));
             int port;
             try (ServerSocket unused = new ServerSocket(0)) { port = unused.getLocalPort(); }
             JSONObject tunnel = (JSONObject)client.command(json("op", "forward", "peer", serverId,
-                    "listen", "127.0.0.1:" + port, "service", "127.0.0.1:" + echo.getLocalPort()));
+                    "listen", "127.0.0.1:" + port, "service", "echo"));
             byte[] message = RustCore.utf8("Android JNI → Iroh → TCP 🐱");
             Future<?> echoed = workers.submit(() -> {
                 try (Socket socket = echo.accept()) {

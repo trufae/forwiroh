@@ -330,8 +330,12 @@ async fn pair(path: &Path, accept: Option<String>) -> Result<()> {
                 .and_then(|v| v.iter().find(|p| p["id"] == id))
             {
                 println!(
-                    "Device: {}\nIdentity: {}\nApprove pairing? [y/N]",
-                    p["name"], p["peer"]
+                    "Device: {}\nIdentity: {}\nAccess on this device\n{}\nApprove pairing? [y/N]",
+                    p["name"],
+                    p["peer"],
+                    p["access"]
+                        .as_str()
+                        .unwrap_or("Access details unavailable.")
                 );
                 let answer = terminal_line().await?;
                 rpc(

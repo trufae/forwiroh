@@ -159,10 +159,20 @@ impl Drop for PairConnection {
         self.0.close(0u32.into(), b"pairing finished");
     }
 }
-#[derive(Default)]
 struct PairingApprovals {
     policy: Arc<Policy>,
     pending: HashMap<String, Pending>,
+}
+impl Default for PairingApprovals {
+    fn default() -> Self {
+        Self {
+            policy: Arc::new(Policy {
+                restricted: true,
+                ..Policy::default()
+            }),
+            pending: HashMap::new(),
+        }
+    }
 }
 struct PendingGuard<'a>(&'a Mutex<PairingApprovals>, String);
 impl Drop for PendingGuard<'_> {
@@ -392,7 +402,10 @@ impl Node {
     }
     pub fn pending(&self) -> Value {
         let approvals = self.pairing_approvals.lock().unwrap();
-        Value::Array(approvals.pending.iter().map(|(id,p)| json!({"id":id,"name":p.peer.name,"device":p.peer.device,"peer":p.peer.addr.id.to_string()})).collect())
+        Value::Array(approvals.pending.iter().map(|(id,p)| json!({
+            "id":id,"name":p.peer.name,"device":p.peer.device,"peer":p.peer.addr.id.to_string(),
+            "access":p.peer.policy.pairing_access(),
+        })).collect())
     }
     pub fn approve(&self, id: &str, approve: bool) -> Result<()> {
         let decision = if approve {
@@ -690,14 +703,22 @@ impl Node {
     ) -> Result<Value> {
         let peer_id = addr.id.to_string();
         let (tx, rx) = oneshot::channel();
-        let (policy, peer) = {
+        let (policy, existing_policy, peer) = {
             let mut approvals = self.pairing_approvals.lock().unwrap();
             let policy = approvals.policy.clone();
+            let existing_policy = self
+                .store
+                .lock()
+                .unwrap()
+                .state
+                .peers
+                .get(&peer_id)
+                .map(|existing| existing.policy.clone());
             let peer = Peer {
                 name,
                 device,
                 addr,
-                policy: (*policy).clone(),
+                policy: existing_policy.as_ref().unwrap_or(&policy).clone(),
             };
             approvals.pending.insert(
                 id.clone(),
@@ -707,7 +728,7 @@ impl Node {
                 },
             );
             self.emit(json!({"event":"pair_request","id":id,"name":peer.name,"peer":peer_id}));
-            (policy, peer)
+            (policy, existing_policy, peer)
         };
         let pending = PendingGuard(&self.pairing_approvals, id);
         let result = timeout(
@@ -729,6 +750,15 @@ impl Node {
                 PAIRING_POLICY_CHANGED
             );
             let mut store = self.store.lock().unwrap();
+            ensure!(
+                store
+                    .state
+                    .peers
+                    .get(&peer_id)
+                    .map(|existing| &existing.policy)
+                    == existing_policy.as_ref(),
+                PAIRING_POLICY_CHANGED
+            );
             store.check_peer_capacity(&peer_id)?;
             store.update(|s| {
                 s.peers

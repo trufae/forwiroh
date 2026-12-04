@@ -104,7 +104,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 join=subprocess.Popen([binary,'--state',str(roots[1]),'pair','--accept','-'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 processes.append(join)
                 join.stdin.write(uri+'\n');join.stdin.close();join.stdin=None
-                terminal_read(master,b'Approve pairing? [y/N]')
+                prompt=terminal_read(master,b'Approve pairing? [y/N]')
+                assert b'No services granted. Grant access after pairing.' in prompt, prompt
                 time.sleep(.1)
                 assert approver.poll() is None, 'approval prompt exited before terminal input'
                 os.write(master,answer)
@@ -121,6 +122,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 os.close(master)
         status=json.loads(subprocess.check_output([binary,'--state',str(roots[0]),'peers']))
         assert status['peers'][0]['name']=='phone'
+        assert status['peers'][0]['policy']['restricted'] is True
         subprocess.run([binary,'--state',str(roots[0]),'allow','phone','ssh','127.0.0.1:22'],check=True,stdout=subprocess.DEVNULL)
         services=json.loads(subprocess.check_output([binary,'--state',str(roots[1]),'connect','home']))
         assert services['services']==['ssh']
@@ -143,6 +145,7 @@ with tempfile.TemporaryDirectory() as tmp:
         with socket.socket() as target, socket.socket() as reserve:
             target.bind(('127.0.0.1',0)); target.listen(); target.settimeout(10)
             reserve.bind(('127.0.0.1',0)); remote_port=reserve.getsockname()[1]; reserve.close()
+            rpc(roots[0],{'op':'peer_policy_update','peer':'phone','expected_revision':changed['revision'],'patch':{'reverse_ports':[remote_port]}})
             rule=f"{remote_port}:localhost:{target.getsockname()[1]}"
             reverse=json.loads(subprocess.check_output([binary,'--state',str(roots[1]),'reverse','home',rule]))
             for other in ('forward','socks','vpn'):

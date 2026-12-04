@@ -132,6 +132,9 @@ to the same policy can return the same tag. Do not parse them.
 
 The v1 `peer_policy` and `pairing_policy` operations retain schema-1 full
 replacement semantics. Policy fields and their defaults are frozen by fixtures.
+Without a `pairing_policy` override, newly paired peers start with an empty
+restricted policy. `peer_pending` includes an optional `access` summary that
+clients can display during approval.
 Adding a permission or changing its default requires an explicit policy-schema
 review and version change, including nested VPN permissions. The legacy setter
 guards reject a newer schema with `unsupported_policy_schema` until a deliberate

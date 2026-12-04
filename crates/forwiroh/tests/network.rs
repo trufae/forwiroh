@@ -129,6 +129,10 @@ async fn pairing_requires_approval_and_is_single_use() {
     })
     .await
     .unwrap();
+    assert_eq!(
+        home.pending()[0]["access"],
+        "No services granted. Grant access after pairing."
+    );
     assert!(home.snapshot()["peers"].as_array().unwrap().is_empty());
     home.approve(&invite.id, false).unwrap();
     assert!(task.await.unwrap().is_err());
@@ -139,8 +143,15 @@ async fn pairing_requires_approval_and_is_single_use() {
         home.snapshot()["peers"][0]["policy"]["services"],
         serde_json::json!({})
     );
-    assert_eq!(home.snapshot()["peers"][0]["policy"]["restricted"], false);
-    assert_eq!(phone.snapshot()["peers"][0]["policy"]["restricted"], false);
+    assert_eq!(home.snapshot()["peers"][0]["policy"]["restricted"], true);
+    assert_eq!(phone.snapshot()["peers"][0]["policy"]["restricted"], true);
+    let capabilities = phone
+        .services(&home.endpoint.id().to_string())
+        .await
+        .unwrap();
+    assert_eq!(capabilities["socks"], false);
+    assert_eq!(capabilities["vpn_available"], false);
+    assert_eq!(capabilities["reverse_ports"], serde_json::json!([]));
     phone.shutdown().await;
     home.shutdown().await;
 }
@@ -154,6 +165,7 @@ async fn pairing_again_requires_approval_and_preserves_permissions() {
         &phone_id,
         Policy {
             restricted: true,
+            services: [("ssh".into(), "127.0.0.1:22".into())].into(),
             ..Default::default()
         },
     )
@@ -191,11 +203,13 @@ async fn pairing_again_requires_approval_and_preserves_permissions() {
     .await
     .unwrap();
     assert!(!task.is_finished(), "re-pairing must wait for approval");
+    assert_eq!(home.pending()[0]["access"], "TCP ssh (127.0.0.1:22)");
     home.approve(&invite.id, true).unwrap();
     assert_eq!(task.await.unwrap().unwrap(), home_id);
     let peer = &home.snapshot()["peers"][0];
     assert_eq!(peer["name"], "My iPhone");
     assert_eq!(peer["policy"]["restricted"], true);
+    assert_eq!(peer["policy"]["services"]["ssh"], "127.0.0.1:22");
     assert_eq!(peer["device"], "iPhone");
     assert_eq!(phone.services(&home_id).await.unwrap()["restricted"], true);
     let error = phone.pair(&uri, "iPhone").await.unwrap_err().to_string();
@@ -267,6 +281,7 @@ async fn pairing_again_persists_the_server_address_after_restart() {
 #[tokio::test]
 async fn paired_access_accepts_selected_tcp_destinations_and_reverse_ports_and_logs_them() {
     let (_a, _b, home, phone) = nodes().await;
+    home.set_pairing_policy(Policy::default()).unwrap();
     let home_id = pair(&home, &phone).await;
     let (target, echo) = echo().await;
     let mut events = home.subscribe();
@@ -345,13 +360,19 @@ async fn paired_access_accepts_selected_tcp_destinations_and_reverse_ports_and_l
 #[tokio::test]
 async fn forward_can_listen_on_all_interfaces_and_stops_listener() {
     let (_a, _b, home, phone) = nodes().await;
-    let home_id = pair(&home, &phone).await;
     let (target, echo) = echo().await;
+    home.set_pairing_policy(Policy {
+        restricted: true,
+        services: [("echo".into(), target.to_string())].into(),
+        ..Policy::default()
+    })
+    .unwrap();
+    let home_id = pair(&home, &phone).await;
     let result = phone
         .command(forwiroh::control::Command::Forward {
             peer: home_id,
             listen: "0.0.0.0:0".parse().unwrap(),
-            service: target.to_string(),
+            service: "echo".into(),
         })
         .await
         .unwrap();
@@ -393,11 +414,26 @@ async fn forward_failure(node: &Arc<Node>, id: &str) -> Value {
 #[tokio::test]
 async fn forward_reports_ready_and_remote_tcp_failure() {
     let (_a, _b, home, phone) = nodes().await;
-    let home_id = pair(&home, &phone).await;
     let (target, echo) = echo().await;
+    let refused = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    refused
+        .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .unwrap();
+    let destination = refused.local_addr().unwrap().as_socket().unwrap();
+    home.set_pairing_policy(Policy {
+        restricted: true,
+        services: [
+            ("echo".into(), target.to_string()),
+            ("closed".into(), destination.to_string()),
+        ]
+        .into(),
+        ..Policy::default()
+    })
+    .unwrap();
+    let home_id = pair(&home, &phone).await;
     let mut events = phone.subscribe();
     let id = phone
-        .forward(&home_id, "127.0.0.1:0".parse().unwrap(), target.to_string())
+        .forward(&home_id, "127.0.0.1:0".parse().unwrap(), "echo".into())
         .await
         .unwrap();
     roundtrip(local_listener(&phone, &id), 42).await;
@@ -414,17 +450,8 @@ async fn forward_reports_ready_and_remote_tcp_failure() {
     .await
     .unwrap();
 
-    let refused = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
-    refused
-        .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
-        .unwrap();
-    let destination = refused.local_addr().unwrap().as_socket().unwrap();
     let id = phone
-        .forward(
-            &home_id,
-            "127.0.0.1:0".parse().unwrap(),
-            destination.to_string(),
-        )
+        .forward(&home_id, "127.0.0.1:0".parse().unwrap(), "closed".into())
         .await
         .unwrap();
     let failure = forward_failure(&phone, &id).await;

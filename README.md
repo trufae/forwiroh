@@ -8,8 +8,8 @@
 
 Forwiroh connects an Android phone, iPhone, Linux machine or Mac to trusted peers
 through encrypted [Iroh](https://iroh.computer/) connections. Run it on your home
-computer, scan its pairing QR with your phone, approve the request, and open a
-local port that reaches a service at home. You can pair several devices and run
+computer, scan its pairing QR with your phone, approve the request, and grant
+access to a service before opening a local port. You can pair several devices and run
 several tunnels at once.
 
 You do not need an email account, public IP address or router port forwarding.
@@ -273,6 +273,8 @@ forwiroh pair
 Scan the displayed QR in the phone app. Review and confirm the invitation, then
 verify the requesting device identity in the home terminal and type `y` to approve.
 Android can also accept a pasted invitation or display its own QR to another peer.
+The approval prompt shows the access being granted on the device receiving the
+request. New peers start with no service grants unless you configure a pairing policy.
 
 Invitations expire after five minutes and are single-use. If an invitation is
 consumed or rejected, create a new one. Pairing can be cancelled with
@@ -280,21 +282,28 @@ consumed or rejected, create a new one. Pairing can be cancelled with
 
 ### 4. Open a service
 
-Suppose the home computer has SSH on `127.0.0.1:22`. In the phone app, choose the
-`home` peer and create a **TCP forward**:
+Suppose the home computer has SSH on `127.0.0.1:22`. On the home computer, grant
+the phone that service, substituting its peer name or ID for `phone`:
+
+```sh
+forwiroh allow phone ssh 127.0.0.1:22
+```
+
+In the phone app, choose the `home` peer and create a **TCP forward**:
 
 | Setting | Value |
 | --- | --- |
 | Local listening port | `2222` |
-| Remote destination / service | `127.0.0.1:22` |
+| Remote destination / service | `ssh` |
 | Listen on all interfaces | Off |
 
 Now point an SSH client **on the phone** at `127.0.0.1`, port `2222`. Forwiroh carries
 that TCP connection to SSH on the home computer. The destination's `127.0.0.1`
 means the **home computer**; the SSH client's `127.0.0.1` means the **phone**.
 
-For a home web app, use a local port such as `8080` and the remote destination
-where that app listens. Open `http://127.0.0.1:8080` in a browser on the phone.
+For a home web app, grant the app's listening address under a service name and
+forward a local port such as `8080` to that service. Open `http://127.0.0.1:8080`
+in a browser on the phone.
 On iOS, switching away from Forwiroh suspends ordinary socket tunnels; use its
 built-in TCP diagnostics for foreground checks or the separately configured VPN
 for background network access. Android's notification keeps its service active.
@@ -319,21 +328,18 @@ forwiroh pair --accept -
 # Approve the request on the home computer, then:
 forwiroh peers
 forwiroh connect home
-forwiroh forward home 2222:127.0.0.1:22
+# On home, run: forwiroh allow laptop ssh 127.0.0.1:22
+forwiroh forward home 2222:ssh
 ssh -p 2222 user@127.0.0.1
 ```
 
 Names are case-sensitive and must be unique to select a peer by name. An endpoint
-ID identifies a peer unambiguously. To define a reusable destination name, run
-this **on the machine hosting the service**:
-
-```sh
-forwiroh allow laptop ssh 127.0.0.1:22
-```
+ID identifies a peer unambiguously.
 
 ### Reverse forward
 
-Run this on the laptop to open a loopback listener on the home computer. Traffic
+Grant `reverse_ports: [8080]` in the laptop's policy on the home computer. Then
+run this on the laptop to open a loopback listener on the home computer. Traffic
 arriving at home port `8080` reaches the laptop's development server on port `3000`:
 
 ```sh
@@ -342,9 +348,12 @@ forwiroh reverse home 8080:127.0.0.1:3000
 
 ### SOCKS5
 
+Grant the needed destination networks and ports in the laptop's policy on the
+home computer, then run:
+
 ```sh
 forwiroh socks home --listen 127.0.0.1:1080
-curl --socks5-hostname 127.0.0.1:1080 https://example.com/
+curl --socks5-hostname 127.0.0.1:1080 http://192.168.1.10/
 ```
 
 Only applications configured to use that proxy send traffic through it. SOCKS
@@ -378,12 +387,12 @@ tunnel, so clients can explain failures and decide when to reconnect.
 
 ## Trust and access restrictions
 
-**Pair only devices you trust.** By default, a paired peer can open TCP and SOCKS
-destinations and create reverse forwards on your device without another prompt.
+**Pair only devices you trust.** Newly paired peers start with no TCP, SOCKS,
+reverse-forwarding, or VPN access by default. Grant the access each peer needs.
 Requests are logged by the receiving device. Unpaired devices cannot open tunnels.
 
 Policies describe what a peer may access **on the device storing the policy**.
-To restrict a peer, save a policy such as this and apply it with
+To grant several kinds of access, save a policy such as this and apply it with
 `forwiroh policy PEER policy.json`:
 
 ```json
@@ -398,8 +407,9 @@ To restrict a peer, save a policy such as this and apply it with
 
 Saving a policy closes existing sessions so removed grants take effect immediately.
 With SOCKS restrictions enabled, both network and port must be granted; every
-resolved address is checked before connecting to that numeric address. A saved
-policy with no `restricted` field also uses the default open paired access.
+resolved address is checked before connecting to that numeric address. Include
+`"restricted": true` in edited policies to apply the allowlists. Legacy policies
+that omit that field decode as unrestricted.
 
 Local forwarding listeners default to loopback. The mobile all-interfaces option
 (`0.0.0.0`) lets other LAN devices use that port without local authentication;

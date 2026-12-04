@@ -120,7 +120,7 @@ struct AddPeerView: View {
         let padded = normalized + String(repeating: "=", count: (4 - normalized.count % 4) % 4)
         guard let decoded = Data(base64Encoded: padded), let value = try? JSONSerialization.jsonObject(with: decoded) as? [String: Any] else { return "The core will validate this invitation." }
         let endpoint = (value["addr"] as? [String: Any])?["id"] as? String ?? "Unknown identity"
-        return "\(value["name"] as? String ?? "Device")\n\(endpoint)\nCheck the requesting identity on the computer before approving."
+        return "\(value["name"] as? String ?? "Device")\n\(endpoint)\nNew peers need explicit grants to access your services. Check the requesting identity on the computer before approving."
     }
 }
 struct PeerView: View {
@@ -184,7 +184,7 @@ struct PeerView: View {
         .sheet(isPresented: $showPolicy) {
             NavigationStack {
                 Form {
-                    Toggle("Allow connections from this paired peer", isOn: $allowAll)
+                    Toggle("Allow unrestricted access", isOn: $allowAll)
                     Text("This controls access to this iPhone. Paired TCP, UDP VPN, SOCKS and reverse-forward requests are accepted and logged by default. Turn this off to use the service, port and VPN route restrictions below.").font(.footnote)
                     DisclosureGroup("Service, port and VPN settings") {
                         TextEditor(text: $policy).font(.caption.monospaced()).frame(minHeight: 260)

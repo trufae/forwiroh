@@ -63,6 +63,43 @@ pub struct Policy {
     pub vpn: Option<VpnPolicy>,
 }
 impl Policy {
+    pub(crate) fn pairing_access(&self) -> String {
+        let mut grants = Vec::new();
+        if self.restricted {
+            grants.extend(
+                self.services
+                    .iter()
+                    .map(|(name, addr)| format!("TCP {name} ({addr})")),
+            );
+            if !self.socks_networks.is_empty() && !self.socks_ports.is_empty() {
+                grants.push(format!(
+                    "SOCKS to {} on ports {}",
+                    grant_list(&self.socks_networks),
+                    grant_list(&self.socks_ports)
+                ));
+            }
+            if !self.reverse_ports.is_empty() {
+                grants.push(format!(
+                    "Reverse forwards on ports {}",
+                    grant_list(&self.reverse_ports)
+                ));
+            }
+        } else {
+            grants.push(
+                "TCP and SOCKS to any destination\nReverse forwards on any available port".into(),
+            );
+        }
+        if let Some(vpn) = &self.vpn {
+            grants.push(format!("VPN routes {}", grant_list(&vpn.routes)));
+        } else if !self.restricted {
+            grants.push("VPN to any destination".into());
+        }
+        if grants.is_empty() {
+            return "No services granted. Grant access after pairing.".into();
+        }
+        grants.join("\n")
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.services.len() <= 32
@@ -104,6 +141,13 @@ impl Policy {
         }
         Ok(())
     }
+}
+fn grant_list(entries: &[impl ToString]) -> String {
+    entries
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -145,7 +145,7 @@ public final class MainActivity extends Activity {
                     JSONObject p = requests.getJSONObject(i);
                     text(pending, "Pairing request: " + p.getString("name") + " (" + p.getString("device") + ")\n" + p.getString("peer"));
                     button(pending, "Review request", () -> new AlertDialog.Builder(this).setTitle("Trust this device?")
-                            .setMessage(p.optString("name") + "\n" + p.optString("peer") + "\nVerify this identity with the other device. Pairing grants TCP access unless restricted.")
+                            .setMessage(p.optString("name") + "\n" + p.optString("peer") + "\nVerify this identity with the other device.\n\nAccess on this device\n" + p.optString("access", "Access details unavailable."))
                             .setNegativeButton("Reject", (d,w) -> run(json("op", "peer_approve", "id", p.optString("id"), "accept", false)))
                             .setPositiveButton("Trust", (d,w) -> run(json("op", "peer_approve", "id", p.optString("id"), "accept", true))).show());
                 }
@@ -217,7 +217,7 @@ public final class MainActivity extends Activity {
             if (uri.length() > 4096 || !uri.startsWith(prefix)) throw new IllegalArgumentException("Not a Forwiroh invitation");
             JSONObject invitation = new JSONObject(new String(Base64.decode(uri.substring(prefix.length()), Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING), StandardCharsets.UTF_8));
             new AlertDialog.Builder(this).setTitle("Pair with " + invitation.getString("name") + "?")
-                    .setMessage("Only accept invitations from a device you trust. Paired peers can access TCP destinations on this device unless you restrict their policy. Confirm this request on the other device.")
+                    .setMessage("New peers need explicit grants to access your services. Confirm this request on the other device.")
                     .setNegativeButton("Cancel", null).setPositiveButton("Pair", (d,w) -> {
                         state.setText("Waiting for approval on the other device…");
                         run(json("op", "pair", "uri", uri, "device", "Android"));

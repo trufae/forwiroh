@@ -100,7 +100,8 @@ struct PendingView: View {
             ForEach(model.pending) { request in
                 Text("Pairing request from \(request.name)").font(.headline)
                 Text(request.peer).font(.caption.monospaced()).textSelection(.enabled)
-                Text("Check this identity on the requesting device. Approving allows TCP access to this Mac.").font(.caption)
+                Text("Check this identity on the requesting device.").font(.caption)
+                Text("Access on this Mac\n\(request.access)").font(.caption)
                 HStack {
                     Button("Reject", role: .destructive) { answer(request.id, false) }
                     Button("Approve pairing") { answer(request.id, true) }.buttonStyle(.borderedProminent)
@@ -149,6 +150,7 @@ struct PairingView: View {
                     }
                     Divider()
                     Text("Or accept an invitation from another device").font(.headline)
+                    Text("New peers need explicit grants to access your services.").font(.caption)
                     TextField("Paste forwiroh://pair?data=…", text: $uri, axis: .vertical).lineLimit(2...4).textFieldStyle(.roundedBorder)
                     if let summary = invitationSummary(uri) { Text(summary).font(.caption.monospaced()).textSelection(.enabled) }
                     HStack {
@@ -255,7 +257,7 @@ struct PeerDetailView: View {
                 }
             }
             Section("Access to this Mac") {
-                Toggle("Allow connections from this paired peer", isOn: Binding(get: { !(peer.policy["restricted"] as? Bool ?? false) }, set: { allow in
+                Toggle("Allow unrestricted access", isOn: Binding(get: { !(peer.policy["restricted"] as? Bool ?? false) }, set: { allow in
                     accessBusy = true
                     Task {
                         defer { accessBusy = false }

@@ -10,7 +10,7 @@ These apps own their own persistent identity, independent of a CLI daemon. Close
 one process before opening the same state directory elsewhere. Set
 `FORWIROH_STATE=/path/to/state` to select another directory; the default desktop
 state does not overwrite the CLI's state. A running desktop app can be an exit
-for an iPhone VPN without root, using the same default paired access as `serve`.
+for an iPhone VPN without root after the peer receives a VPN grant.
 
 ## macOS / SwiftUI
 

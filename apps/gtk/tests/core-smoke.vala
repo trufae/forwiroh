@@ -64,7 +64,8 @@ async void smoke () throws Error {
         var service = new SocketService ();
         uint16 port = service.add_any_inet_port (null);
         service.incoming.connect ((connection, obj) => { smoke_echo.begin (connection); return true; }); service.start ();
-        cmd = make_command ("forward"); cmd.get_object ().set_string_member ("peer", home_id); cmd.get_object ().set_string_member ("listen", "127.0.0.1:0"); cmd.get_object ().set_string_member ("service", "127.0.0.1:%u".printf (port));
+        cmd = make_command ("peer_allow"); cmd.get_object ().set_string_member ("peer", phone_id); cmd.get_object ().set_string_member ("service", "echo"); cmd.get_object ().set_string_member ("destination", "127.0.0.1:%u".printf (port)); yield home.request (cmd);
+        cmd = make_command ("forward"); cmd.get_object ().set_string_member ("peer", home_id); cmd.get_object ().set_string_member ("listen", "127.0.0.1:0"); cmd.get_object ().set_string_member ("service", "echo");
         var tunnel = yield phone.request (cmd);
         string tunnel_id = text (tunnel.get_object (), "id");
         var snapshot = yield phone.request (make_command ("status"));

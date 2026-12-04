@@ -26,6 +26,7 @@ struct PairRequest: Identifiable {
     let id: String
     let name: String
     let peer: String
+    let access: String
 }
 struct Invitation {
     let id: String
@@ -105,7 +106,7 @@ final class Model: ObservableObject {
                 pending = (requests["value"] as? [[String: Any]] ?? []).compactMap {
                     guard let id = $0["id"] as? String, let name = $0["name"] as? String,
                           let peer = $0["peer"] as? String else { return nil }
-                    return PairRequest(id: id, name: name, peer: peer)
+                    return PairRequest(id: id, name: name, peer: peer, access: $0["access"] as? String ?? "Access details unavailable.")
                 }
             } catch { if !stopping { self.error = error.localizedDescription } }
         } while refreshAgain && ready

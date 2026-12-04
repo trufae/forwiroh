@@ -45,9 +45,9 @@ debug signing.
 1. Run `forwiroh serve --name home` on Linux/macOS, then `forwiroh pair` in another
    terminal using the same state directory.
 2. In Android, scan that QR or paste its invitation URI. Review and confirm it.
-3. Verify the requesting device identity in the terminal and approve it.
-4. Choose **Manage** on a peer to start TCP forwarding, reverse forwarding or
-   SOCKS5. The remote destination can be a service name or numeric IP:port.
+3. Verify the requesting device identity and proposed access in the terminal, then approve it.
+4. Grant the needed services on the server. Choose **Manage** on a peer to start
+   TCP forwarding, reverse forwarding or SOCKS5. Use the granted service name for TCP forwarding.
    Reverse forwarding requires a numeric local IP:port. All ports must be 1–65535.
 5. Use the active tunnel's **Stop** control, or **Stop all networking** to close
    everything. Trust and names persist; active tunnels do not survive a restart.
@@ -55,8 +55,8 @@ debug signing.
 Android can also display an invitation QR and approve/reject incoming requests.
 Invitations expire after five minutes. After scanning, choose **Review requests**
 to approve the requesting identity; **Cancel invitation** revokes the QR and any
-associated pending request. Trust grants TCP access by default, just like the CLI. **Edit inbound
-policy** accepts the shared policy JSON and validates it in Rust; its rules govern
+associated pending request. New peers start with no service grants. **Edit inbound
+policy** accepts the shared policy JSON and validates it in Rust. Its rules govern
 access to this Android device. Saving closes existing peer sessions. **Revoke
 trust** removes the peer and terminates sessions.
 

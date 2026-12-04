@@ -181,7 +181,8 @@ namespace Forwiroh {
                 string id = text (request, "id");
                 box.append (label ("Pairing request from " + text (request, "name")));
                 box.append (label (text (request, "peer"), true));
-                box.append (label ("Check this identity on the requesting device. Approval allows TCP access to this computer."));
+                box.append (label ("Check this identity on the requesting device."));
+                box.append (label ("Access on this computer\n" + text (request, "access", "Access details unavailable.")));
                 var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
                 var approve_button = button ("Approve pairing", () => approve.begin (id, true, row));
                 approve_button.add_css_class ("suggested-action");
@@ -209,7 +210,7 @@ namespace Forwiroh {
             detail.append (row);
             detail.append (label ("Active tunnels")); tunnels_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8); detail.append (tunnels_box); rebuild_tunnels ();
             var policy = peer.get_object_member ("policy");
-            var access = new Gtk.CheckButton.with_label ("Allow connections from this paired peer");
+            var access = new Gtk.CheckButton.with_label ("Allow unrestricted access");
             access.active = !boolean (policy, "restricted");
             access.toggled.connect (() => {
                 var cmd = peer_command ("peer_policy"); var node = peer.get_member ("policy").copy ();
@@ -275,6 +276,7 @@ namespace Forwiroh {
             copy_button = button ("Copy invitation", () => { var clipboard = get_display ().get_clipboard (); clipboard.set_text (invitation_uri); }); copy_button.sensitive = false; row.append (copy_button); content.append (row);
             content.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
             content.append (label ("Or accept an invitation from another device"));
+            content.append (label ("New peers need explicit grants to access your services."));
             var entry = new Gtk.Entry (); entry.placeholder_text = "Paste forwiroh://pair?data=…"; content.append (entry);
             var accept = new Gtk.Button.with_label ("Accept & pair"); content.append (accept);
             accept.clicked.connect (() => {

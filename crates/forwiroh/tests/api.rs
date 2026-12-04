@@ -123,6 +123,13 @@ async fn typed_tunnel_and_vpn_ids_address_distinct_resources() {
             .await
             .unwrap(),
     );
+    server
+        .command(json!({"op":"pairing_policy", "policy":{
+            "restricted":true,
+            "vpn":{"routes":["198.18.0.0/16"], "local_ip":"10.250.0.1", "peer_ip":"10.250.0.2"}
+        }}))
+        .await
+        .unwrap();
     let invitation = server.command(json!({"op":"invite_create"})).await.unwrap();
     let other = client.clone();
     let pairing = tokio::spawn(async move {
@@ -141,6 +148,7 @@ async fn typed_tunnel_and_vpn_ids_address_distinct_resources() {
     })
     .await
     .unwrap();
+    assert_eq!(pending["access"], "VPN routes 198.18.0.0/16");
     server
         .command(json!({"op":"peer_approve","id":pending["id"],"accept":true}))
         .await

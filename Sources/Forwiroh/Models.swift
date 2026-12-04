@@ -121,9 +121,11 @@ public struct PairingRequest: Decodable, Sendable, Identifiable {
     public let peer: String
     public let name: String
     public let device: String
+    /// Proposed access on this device, when reported by the core.
+    public let access: String?
 }
 
-/// Policies apply to incoming requests from this peer. Pairing defaults to open access.
+/// Policies apply to incoming requests from this peer.
 public struct PeerPolicy: Codable, Sendable, Equatable {
     public var restricted: Bool
     public var services: [String: String]

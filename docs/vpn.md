@@ -7,17 +7,15 @@ upgrade; there is no need to scan another QR code.
 ## Rootless server
 
 Run `forwiroh serve --name home` as your normal user, pair the phone and approve
-it. That is all the server setup needed for the default VPN. Linux and macOS exits
+it. Grant the phone the VPN routes it needs. Linux and macOS exits
 translate IP packets into ordinary outgoing TCP and UDP sockets using smoltcp.
 There is no server TUN, raw socket, root, CAP_NET_ADMIN, IP forwarding, firewall
 change or NAT rule. The exit can reach the destinations its operating system and
 network permit. IPv6 destinations need working IPv6 on the server; IPv4 works
 independently.
 
-Paired access is open by default, including VPN, and requests are logged. Unpaired
-devices cannot start a VPN. A saved policy with `restricted: true` still requires
-an explicit `vpn` grant. Revoke/disconnect or changing a policy closes live sessions
-and their sockets. To restrict a rootless exit, grant permitted routes. The
+Newly paired peers require an explicit `vpn` grant, and requests are logged.
+Revoking, disconnecting, or changing a policy closes live sessions and their sockets. The
 following policy grants access to the server's IPv4 virtual host, the iPhone's
 forwarding address, and a LAN subnet:
 

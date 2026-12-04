@@ -85,6 +85,8 @@ pub struct PairingRequest {
     pub peer: String,
     pub name: String,
     pub device: String,
+    /// Proposed access on this device. Older cores can omit it.
+    pub access: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[non_exhaustive]
