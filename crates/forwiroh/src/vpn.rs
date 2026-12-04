@@ -340,7 +340,7 @@ impl Node {
         if !transport_exempt {
             self.check_transport_routes(&routes, &self.connection(peer).await?)?;
         }
-        let (conn, (mut send, mut recv), info) = self
+        let (conn, (mut send, mut recv), info, permit) = self
             .request_peer(
                 peer,
                 &Request::Vpn {
@@ -412,6 +412,7 @@ impl Node {
         let n = self.clone();
         let tag = session.clone();
         self.tasks.spawn(async move {
+            let _permit = permit;
             let mut byte = [0];
             tokio::select! { _ = cancel.cancelled() => {}, _ = recv.read(&mut byte) => {}, _ = conn.closed() => {} }
             let _ = send.finish(); n.vpn.lock().unwrap().remove(&tag); n.remove_tunnel(&tunnel);

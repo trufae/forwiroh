@@ -82,13 +82,12 @@ impl Node {
                     let n = n.clone(); let peer = p.addr.id.to_string(); let stop = cancel.clone(); let tunnel = task_id.clone();
                     tasks.spawn(async move {
                         let result = async {
-                            let _permit = n.stream_limit.clone().acquire_owned().await?;
                             let (proto,cmd,target) = timeout(SETUP_TIMEOUT, async { Socks5ServerProtocol::accept_no_auth(socket).await?.read_command().await }).await??;
                             if cmd != Socks5Command::TCPConnect { proto.reply_error(&ReplyError::CommandNotSupported).await?; return Ok(()); }
                             let (host,port) = target.into_string_and_port();
                             let streams = n.request_peer(&peer,&Request::Socks { host,port }).await;
                             match streams {
-                                Ok((_,(s,r),_)) => {
+                                Ok((_,(s,r),_,_permit)) => {
                                     let socket = proto.reply_success("127.0.0.1:0".parse().unwrap()).await?;
                                     crate::tcp::bridge(socket,s,r,stop).await
                                 }

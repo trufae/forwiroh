@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::StreamExt;
 use iroh::{
-    Endpoint, EndpointAddr,
+    Endpoint, EndpointAddr, EndpointId,
     endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets},
 };
 use serde::{Deserialize, Serialize};
@@ -18,13 +18,13 @@ use std::{
     io::ErrorKind,
     net::SocketAddr,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use subtle::ConstantTimeEq;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{Semaphore, broadcast, oneshot},
+    sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError, broadcast, oneshot},
     task::JoinSet,
     time::{Instant, timeout, timeout_at},
 };
@@ -34,6 +34,8 @@ pub const MAX_TUNNELS: usize = 64;
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 const PRE_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 const PAIRING_POLICY_CHANGED: &str = "pairing policy changed. Create a new invitation";
+const STREAMS_PER_DIRECTION: usize = 64;
+const STREAMS_PER_PEER: usize = 32;
 pub(crate) type Streams = (SendStream, RecvStream);
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -210,6 +212,53 @@ struct ReverseTarget {
     target: SocketAddr,
     cancel: CancellationToken,
 }
+pub(crate) struct StreamPermit {
+    _peer: OwnedSemaphorePermit,
+    _total: OwnedSemaphorePermit,
+}
+struct StreamBudget {
+    total: Arc<Semaphore>,
+    peers: Mutex<HashMap<EndpointId, Weak<Semaphore>>>,
+}
+impl Default for StreamBudget {
+    fn default() -> Self {
+        Self {
+            total: Arc::new(Semaphore::new(STREAMS_PER_DIRECTION)),
+            peers: Mutex::default(),
+        }
+    }
+}
+impl StreamBudget {
+    fn peer_limit(&self, id: EndpointId) -> Arc<Semaphore> {
+        let mut peers = self.peers.lock().unwrap();
+        if let Some(limit) = peers.get(&id).and_then(Weak::upgrade) {
+            return limit;
+        }
+        peers.retain(|_, limit| limit.strong_count() > 0);
+        let limit = Arc::new(Semaphore::new(STREAMS_PER_PEER));
+        peers.insert(id, Arc::downgrade(&limit));
+        limit
+    }
+
+    fn try_acquire(&self, id: EndpointId) -> Result<StreamPermit, TryAcquireError> {
+        Ok(StreamPermit {
+            _peer: self.peer_limit(id).try_acquire_owned()?,
+            _total: self.total.clone().try_acquire_owned()?,
+        })
+    }
+
+    async fn acquire(&self, id: EndpointId) -> Result<StreamPermit> {
+        timeout(SETUP_TIMEOUT, async {
+            // Wait for this peer first so a peer at its limit cannot reserve global capacity.
+            Ok(StreamPermit {
+                _peer: self.peer_limit(id).acquire_owned().await?,
+                _total: self.total.clone().acquire_owned().await?,
+            })
+        })
+        .await
+        .context("timed out waiting for an outgoing stream slot")?
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TransportMode {
@@ -235,7 +284,8 @@ pub struct Node {
     handshake_limit: Arc<Semaphore>,
     unpaired_limit: Semaphore,
     connection_limit: Arc<Semaphore>,
-    pub(crate) stream_limit: Arc<Semaphore>,
+    incoming_streams: StreamBudget,
+    outgoing_streams: StreamBudget,
 }
 impl Node {
     /// Open a command-line process without an Android Java Application context.
@@ -335,7 +385,8 @@ impl Node {
             } else {
                 32
             })),
-            stream_limit: Arc::new(Semaphore::new(128)),
+            incoming_streams: StreamBudget::default(),
+            outgoing_streams: StreamBudget::default(),
         });
         let n = node.clone();
         node.tasks.spawn(async move {
@@ -990,8 +1041,7 @@ impl Node {
                 datagram = conn.read_datagram() => { match datagram { Ok(p) => self.receive_packet(&conn, p), Err(_) => break Ok(()) } },
                 stream = conn.accept_bi() => {
                     let (send, recv) = match stream { Ok(s) => s, Err(e) => break Err(e.into()) };
-                    if streams.len() >= 64 { drop((send, recv)); continue; }
-                    let Ok(permit) = self.stream_limit.clone().try_acquire_owned() else { drop((send,recv)); continue; };
+                    let Ok(permit) = self.incoming_streams.try_acquire(conn.remote_id()) else { drop((send,recv)); continue; };
                     let n = self.clone(); let c = conn.clone();
                     streams.spawn(async move { let _permit = permit; n.handle_stream(c, send, recv).await; });
                 }
@@ -1125,11 +1175,13 @@ impl Node {
         self: &Arc<Self>,
         peer: &str,
         req: &Request,
-    ) -> Result<(Connection, Streams, Value)> {
+    ) -> Result<(Connection, Streams, Value, StreamPermit)> {
         let (mut conn, cached) = self
             .connection_excluding(peer, None)
             .await
             .map_err(PeerDialError)?;
+        let peer_id = conn.remote_id();
+        let permit = self.outgoing_streams.acquire(peer_id).await?;
         let (streams, reply) = match Self::request(&conn, req).await {
             Ok(result) => result,
             Err(error) => {
@@ -1154,17 +1206,21 @@ impl Node {
                 }
                 // Keep existing streams alive and share a replacement dial with other retries.
                 conn = self
-                    .connection_excluding(&conn.remote_id().to_string(), Some(conn.stable_id()))
+                    .connection_excluding(&peer_id.to_string(), Some(conn.stable_id()))
                     .await
                     .map_err(PeerDialError)?
                     .0;
+                ensure!(
+                    conn.remote_id() == peer_id,
+                    "peer changed during stream retry"
+                );
                 Self::request(&conn, req).await?
             }
         };
-        Ok((conn, streams, reply.check()?))
+        Ok((conn, streams, reply.check()?, permit))
     }
     pub async fn services(self: &Arc<Self>, peer: &str) -> Result<Value> {
-        let (_, (mut s, _), v) = self.request_peer(peer, &Request::Services).await?;
+        let (_, (mut s, _), v, _permit) = self.request_peer(peer, &Request::Services).await?;
         s.finish()?;
         Ok(v)
     }
@@ -1287,9 +1343,8 @@ impl Node {
                     let Ok((mut tcp,_)) = accepted else { break; };
                     let n = n.clone(); let peer = p.addr.id.to_string(); let service = service.clone(); let stop = cancel.clone(); let tunnel = task_id.clone();
                     sockets.spawn(async move {
-                        let Ok(_permit) = n.stream_limit.clone().acquire_owned().await else { return; };
-                        let (s, r) = match n.request_peer(&peer, &Request::Tcp { service }).await {
-                            Ok((_, streams, _)) => streams,
+                        let (s, r, _permit) = match n.request_peer(&peer, &Request::Tcp { service }).await {
+                            Ok((_, (s, r), _, permit)) => (s, r, permit),
                             Err(error) => {
                                 let (stage, retryable) = if let Some(error) = error.downcast_ref::<Rejection>() {
                                     (error.stage("stream_setup"), matches!(error.code, Some(RejectionCode::RemoteTcp)))
@@ -1349,7 +1404,7 @@ impl Node {
                 },
             )
             .await;
-        let (c, (mut send, mut recv), _) = match streams {
+        let (c, (mut send, mut recv), _, permit) = match streams {
             Ok(s) => s,
             Err(e) => {
                 self.reverse.lock().unwrap().remove(&id);
@@ -1360,6 +1415,7 @@ impl Node {
         let n = self.clone();
         let task_id = id.clone();
         self.tasks.spawn(async move {
+            let _permit = permit;
             let mut byte = [0];
             tokio::select! { _ = cancel.cancelled() => {}, _ = recv.read(&mut byte) => {}, _ = c.closed() => {} }
             let _ = send.finish();
@@ -1386,7 +1442,7 @@ impl Node {
                 accepted = listener.accept(), if sockets.len() < 64 => {
                     let (tcp,_) = accepted?; let c = conn.clone(); let id = id.clone(); let n = self.clone();
                     sockets.spawn(async move {
-                        let _permit = n.stream_limit.clone().acquire_owned().await?;
+                        let _permit = n.outgoing_streams.acquire(c.remote_id()).await?;
                         let ((s,r),reply) = Self::request(&c, &Request::ReverseConnect { id }).await?;
                         reply.check()?;
                         crate::tcp::bridge(tcp,s,r,n.cancel.clone()).await
@@ -1411,6 +1467,42 @@ fn connection_path(conn: &Connection) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn stream_slots_are_isolated_and_outgoing_waits_are_bounded() {
+        let incoming = StreamBudget::default();
+        let outgoing = StreamBudget::default();
+        let first = iroh::SecretKey::generate().public();
+        let second = iroh::SecretKey::generate().public();
+        let third = iroh::SecretKey::generate().public();
+
+        let _incoming: Vec<_> = (0..STREAMS_PER_PEER)
+            .map(|_| incoming.try_acquire(first).unwrap())
+            .collect();
+        assert!(incoming.try_acquire(first).is_err());
+        assert!(incoming.try_acquire(second).is_ok());
+        let first_outgoing: Vec<_> = (0..STREAMS_PER_PEER)
+            .map(|_| outgoing.try_acquire(first).unwrap())
+            .collect();
+
+        let start = Instant::now();
+        let error = outgoing.acquire(first).await.err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "timed out waiting for an outgoing stream slot"
+        );
+        assert_eq!(start.elapsed(), SETUP_TIMEOUT);
+        let _second_outgoing: Vec<_> = (0..STREAMS_PER_DIRECTION - STREAMS_PER_PEER)
+            .map(|_| outgoing.try_acquire(second).unwrap())
+            .collect();
+
+        assert!(incoming.try_acquire(third).is_ok());
+        let third_limit = outgoing.peer_limit(third);
+        assert!(outgoing.acquire(third).await.is_err());
+        assert_eq!(third_limit.available_permits(), STREAMS_PER_PEER);
+        drop(first_outgoing);
+        assert!(outgoing.acquire(third).await.is_ok());
+    }
 
     #[tokio::test]
     async fn full_unpaired_pool_leaves_capacity_for_paired_connections() {
