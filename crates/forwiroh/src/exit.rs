@@ -119,7 +119,10 @@ impl Node {
                     self.exit_reply(id, p?, local, &mut packet_id)?;
                 },
                 Some((data, source, destination)) = udp_replies.recv() => {
-                    self.exit_reply(id, udp_packet(&data, source, destination)?, local, &mut packet_id)?;
+                    match udp_packet(&data, source, destination) {
+                        Ok(packet) => self.exit_reply(id, packet, local, &mut packet_id)?,
+                        Err(error) => self.emit(serde_json::json!({"event":"packet_dropped","session":id,"error":error.to_string()})),
+                    }
                 },
                 Some((is_tcp, flow)) = finished.recv() => {
                     if is_tcp {tcp_flows.remove(&flow);} else {udp_flows.remove(&flow);}
@@ -236,9 +239,10 @@ fn udp_packet(data: &[u8], src: SocketAddr, dst: SocketAddr) -> Result<Vec<u8>> 
         }
         _ => anyhow::bail!("UDP address family mismatch"),
     };
-    let mut packet = Vec::with_capacity(builder.size(data.len()));
+    let size = builder.size(data.len());
+    ensure!(size <= MAX_PACKET, "UDP reply too large");
+    let mut packet = Vec::with_capacity(size);
     builder.write(&mut packet, data)?;
-    ensure!(packet.len() <= MAX_PACKET, "UDP reply too large");
     Ok(packet)
 }
 
@@ -383,6 +387,27 @@ mod tests {
         assert!(mode.allows_destination(v6, host));
         for ip in ["127.0.0.1", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1"] {
             assert!(!mode.allows_destination(ip.parse().unwrap(), host));
+        }
+    }
+
+    #[test]
+    fn udp_reply_size_limit_includes_both_headers() {
+        for (src, dst, header_size) in [
+            ("10.250.0.1:53", "10.250.0.2:5050", 28),
+            ("[fd00:fa::1]:53", "[fd00:fa::2]:5050", 48),
+        ] {
+            let src = src.parse().unwrap();
+            let dst = dst.parse().unwrap();
+            let max_payload = MAX_PACKET - header_size;
+            let data = vec![0; max_payload + 1];
+            assert_eq!(
+                udp_packet(&data[..max_payload], src, dst).unwrap().len(),
+                MAX_PACKET
+            );
+            assert_eq!(
+                udp_packet(&data, src, dst).unwrap_err().to_string(),
+                "UDP reply too large"
+            );
         }
     }
 
