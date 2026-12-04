@@ -10,6 +10,50 @@ use tokio::{
 mod common;
 use common::*;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_named_grants_preserve_each_service() {
+    use forwiroh::control::Command;
+    use tokio::{sync::Barrier, task::JoinSet};
+
+    let (_a, _b, home, phone) = nodes().await;
+    home.set_pairing_policy(Policy {
+        restricted: true,
+        reverse_ports: vec![8080],
+        ..Policy::default()
+    })
+    .unwrap();
+    let home_id = pair(&home, &phone).await;
+    let services: Vec<String> = (0..16).map(|i| format!("service-{i:02}")).collect();
+    let barrier = Arc::new(Barrier::new(services.len()));
+    let mut tasks = JoinSet::new();
+    for service in services.iter().cloned() {
+        let (home, barrier, peer) = (
+            home.clone(),
+            barrier.clone(),
+            phone.endpoint.id().to_string(),
+        );
+        tasks.spawn(async move {
+            barrier.wait().await;
+            home.command(Command::PeerAllow {
+                peer,
+                service,
+                destination: "127.0.0.1:22".into(),
+            })
+            .await
+            .unwrap();
+        });
+    }
+    while let Some(result) = tasks.join_next().await {
+        result.unwrap();
+    }
+    let capabilities = phone.services(&home_id).await.unwrap();
+    assert_eq!(capabilities["services"], serde_json::json!(services));
+    assert_eq!(capabilities["restricted"], true);
+    assert_eq!(capabilities["reverse_ports"], serde_json::json!([8080]));
+    phone.shutdown().await;
+    home.shutdown().await;
+}
+
 #[tokio::test]
 async fn pairing_policy_applies_before_either_peer_can_access_services() {
     let (_a, _b, home, phone) = nodes().await;

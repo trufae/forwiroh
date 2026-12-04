@@ -374,9 +374,7 @@ impl Node {
                 let _: SocketAddr = destination
                     .parse()
                     .context("service destination must be a numeric IP:port (IPv6 in brackets)")?;
-                let mut p = self.peer(&peer)?.policy;
-                p.services.insert(service, destination);
-                self.set_policy(&peer, p)?;
+                self.allow_service(&peer, service, destination)?;
                 Value::Null
             }
             Command::Forward {

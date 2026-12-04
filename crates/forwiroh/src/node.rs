@@ -468,6 +468,32 @@ impl Node {
         self.emit(json!({"event":"peers_changed"}));
         Ok(())
     }
+    pub(crate) fn allow_service(
+        &self,
+        peer: &str,
+        service: String,
+        destination: String,
+    ) -> Result<()> {
+        crate::store::check_policy_schema(1)?;
+        let id = self.peer(peer)?.addr.id.to_string();
+        {
+            let mut store = self.store.lock().unwrap();
+            let mut policy = store
+                .state
+                .peers
+                .get(&id)
+                .context("peer removed")?
+                .policy
+                .clone();
+            policy.services.insert(service, destination);
+            policy.validate()?;
+            Self::check_policy_update(&store, &id, &policy)?;
+            store.update(|s| s.peers.get_mut(&id).unwrap().policy = policy)?;
+        }
+        self.disconnect(&id);
+        self.emit(json!({"event":"peers_changed"}));
+        Ok(())
+    }
     pub(crate) fn policy_snapshot(&self, peer: &str) -> Result<Value> {
         let policy = self.peer(peer)?.policy;
         Ok(
