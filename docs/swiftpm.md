@@ -269,12 +269,16 @@ unpackaged Rust source tree as a ready-to-consume Swift package.
 
 ### Publish a release
 
-Set the workspace, lockfile, and application versions to the same value, and add
-`docs/releases/<version>.md`. Check them before committing:
+Use `./version.sh` to print the current version and `./version.sh X.Y.Z` to update
+the workspace, lockfile, and application versions. Add `docs/releases/<version>.md`
+and run `./version.sh --check` before committing. The script uses Python 3.11 or
+newer. Replace `X.Y.Z` with the release version in these commands.
 
 ```sh
-python3 scripts/check-release.py v0.1.0
-git tag -a v0.1.0 -m "Forwiroh 0.1.0"
+./version.sh X.Y.Z
+# Write docs/releases/X.Y.Z.md.
+./version.sh --check
+git tag -a vX.Y.Z -m "Forwiroh X.Y.Z"
 git push origin main
 git push origin --tags
 ```
