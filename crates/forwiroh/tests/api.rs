@@ -114,7 +114,9 @@ async fn typed_tunnel_and_vpn_ids_address_distinct_resources() {
     use std::{sync::Arc, time::Duration};
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
-    let options = Options::default().transport(TransportMode::LocalOnly);
+    let options = Options::default()
+        .transport(TransportMode::LocalOnly)
+        .require_hybrid(true);
     let server = Forwiroh::open_with_options(a.path(), "server", options.clone())
         .await
         .unwrap();
@@ -164,6 +166,12 @@ async fn typed_tunnel_and_vpn_ids_address_distinct_resources() {
         .unwrap();
     let tunnel_id = session.tunnel_id.as_ref().unwrap();
     assert_ne!(tunnel_id.as_str(), session.session_id.as_str());
+    for core in [&server, client.as_ref()] {
+        let status = core.status().await.unwrap();
+        let peer = &status.peers[0];
+        assert_eq!(peer.path.as_deref(), Some("direct"));
+        assert_eq!(peer.key_exchange_group.as_deref(), Some("X25519MLKEM768"));
+    }
     let status = client.command(json!({"op":"status"})).await.unwrap();
     let tunnel = status["tunnels"]
         .as_array()

@@ -47,6 +47,10 @@ The generic `stop` compatibility operation is resolved by the core and accepts
 either legacy ID form. Kind-specific stops still reject mismatches. The CLI and
 Swift generic helper use that v1 operation rather than guessing from a snapshot.
 
+Each peer in `status` can include `key_exchange_group`, the TLS group negotiated
+on the active connection shown by `path`. It is null for disconnected peers or
+when the group is unavailable. Older cores can omit the field.
+
 ## Error responses
 
 The local control socket and C ABI use the same JSON response envelope. A success

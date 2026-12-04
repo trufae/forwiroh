@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "forwiroh"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -975,6 +975,7 @@ dependencies = [
  "jni 0.22.4",
  "ndk-context",
  "netstack-smoltcp",
+ "noq",
  "qrcode",
  "rustls-platform-verifier",
  "serde",
@@ -991,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "forwiroh-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",

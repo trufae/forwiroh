@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use forwiroh::{
-    Node, TransportMode,
+    Node, Options, TransportMode,
     control::{self, Command, ErrorCode},
     wire,
 };
@@ -32,6 +32,9 @@ enum Cmd {
         /// Disable direct UDP paths to diagnose encrypted relay connectivity.
         #[arg(long, conflicts_with = "offline")]
         relay_only: bool,
+        /// Require X25519MLKEM768 for peer pairing and forwarding.
+        #[arg(long)]
+        require_hybrid: bool,
     },
     /// Display a single-use QR and ask for approval when a device scans it.
     Pair {
@@ -156,8 +159,11 @@ async fn rpc(path: &Path, command: &Command) -> Result<Value> {
     }
     Ok(result["data"].clone())
 }
-async fn serve(path: &Path, name: &str, mode: TransportMode) -> Result<()> {
-    let node = Node::open_cli(path, name, mode)
+async fn serve(path: &Path, name: &str, mode: TransportMode, require_hybrid: bool) -> Result<()> {
+    let options = Options::default()
+        .transport(mode)
+        .require_hybrid(require_hybrid);
+    let node = Node::open_cli_with_options(path, name, options)
         .await
         .context("initialize networking endpoint")?;
     let mut listener = ipc::Listener::bind(path).context("create local control socket")?;
@@ -166,6 +172,11 @@ async fn serve(path: &Path, name: &str, mode: TransportMode) -> Result<()> {
         forwiroh::VERSION,
         node.endpoint.id()
     );
+    if !require_hybrid {
+        println!(
+            "For stronger security, add --require-hybrid to require hybrid post-quantum key exchange with every peer."
+        );
+    }
     let mut clients = JoinSet::new();
     let mut events = node.subscribe();
     let terminate = ipc::terminate();
@@ -363,6 +374,7 @@ async fn main() -> Result<()> {
             name,
             offline,
             relay_only,
+            require_hybrid,
         } => {
             let mode = if offline {
                 TransportMode::LocalOnly
@@ -371,7 +383,7 @@ async fn main() -> Result<()> {
             } else {
                 TransportMode::Automatic
             };
-            return serve(&cli.state, &name, mode).await;
+            return serve(&cli.state, &name, mode, require_hybrid).await;
         }
         Cmd::Pair { accept } => return pair(&cli.state, accept).await,
         Cmd::Version => {

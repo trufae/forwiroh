@@ -87,9 +87,13 @@ public struct Peer: Decodable, Sendable, Identifiable {
     public let device: String
     public let connected: Bool
     public let path: String?
+    public let keyExchangeGroup: String?
     public let policy: PeerPolicy
     public let policyRevision: String?
-    enum CodingKeys: String, CodingKey { case id, name, device, connected, path, policy; case policyRevision = "policy_revision" }
+    enum CodingKeys: String, CodingKey {
+        case id, name, device, connected, path, policy
+        case keyExchangeGroup = "key_exchange_group", policyRevision = "policy_revision"
+    }
 }
 
 public struct PolicySnapshot: Decodable, Sendable {

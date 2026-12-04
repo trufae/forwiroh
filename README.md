@@ -380,6 +380,10 @@ A disconnected TCP stream is never replayed. A new TCP connection may establish
 a new Iroh session. For relay diagnostics, `forwiroh serve --relay-only` disables
 direct UDP and requires relay transport.
 
+`forwiroh status` reports each active peer connection's `key_exchange_group`.
+Start the daemon with `forwiroh serve --require-hybrid` to require
+`X25519MLKEM768` for pairing and forwarding. See [post-quantum security](docs/pqc.md).
+
 Core events include `connecting` and `connection_error` with the peer ID.
 `disconnected` includes the close reason and whether another connection to that
 peer remains active. Forward/SOCKS `tunnel_error` events identify the peer and

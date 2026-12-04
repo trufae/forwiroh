@@ -56,14 +56,16 @@ fn public_error(error: anyhow::Error) -> CommandError {
 /// Opening options use builders so future settings do not break struct literals.
 #[derive(Clone)]
 pub struct Options {
-    transport: TransportMode,
-    identity: Option<[u8; 32]>,
+    pub(crate) transport: TransportMode,
+    pub(crate) identity: Option<[u8; 32]>,
+    pub(crate) require_hybrid: bool,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
             transport: TransportMode::Automatic,
             identity: None,
+            require_hybrid: false,
         }
     }
 }
@@ -74,6 +76,11 @@ impl Options {
     }
     pub fn identity(mut self, value: [u8; 32]) -> Self {
         self.identity = Some(value);
+        self
+    }
+    /// Require X25519MLKEM768 before exchanging application data with peers.
+    pub fn require_hybrid(mut self, required: bool) -> Self {
+        self.require_hybrid = required;
         self
     }
 }
@@ -97,7 +104,7 @@ impl Forwiroh {
         Self::open_with_options(path, name, Options::default()).await
     }
     pub async fn open_with_options(path: &Path, name: &str, options: Options) -> Result<Self> {
-        let node = Node::open(path, name, options.identity, options.transport)
+        let node = Node::open_with_dns(path, name, options, None)
             .await
             .map_err(public_error)?;
         Ok(Self::from_node(node))

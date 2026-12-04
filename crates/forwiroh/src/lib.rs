@@ -24,9 +24,13 @@ pub mod wire;
 #[doc(hidden)]
 pub use node::Node;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Capabilities of the same provider selected by the Iroh N0 endpoint preset.
+fn peer_crypto_provider() -> noq::rustls::crypto::CryptoProvider {
+    noq::rustls::crypto::aws_lc_rs::default_provider()
+}
+
+/// Capabilities of Forwiroh's peer TLS provider.
 pub fn crypto_info() -> serde_json::Value {
-    let provider = iroh::tls::default_provider();
+    let provider = peer_crypto_provider();
     let cipher_suites: Vec<_> = provider
         .cipher_suites
         .iter()
@@ -44,7 +48,7 @@ pub fn crypto_info() -> serde_json::Value {
         "secret_seed_bits": 256,
         "transport": "QUIC",
         "tls": "TLS 1.3",
-        "provider": "rustls / ring",
+        "provider": "rustls / aws-lc-rs",
         "cipher_suites": cipher_suites,
         "key_exchanges": key_exchanges,
     })

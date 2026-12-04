@@ -1,6 +1,6 @@
 //! External connectivity check, explicitly selected in CI. No direct UDP transport
 //! exists on either endpoint, so a successful transfer must use encrypted relay.
-use forwiroh::{Node, TransportMode, store::Policy};
+use forwiroh::{Node, Options, TransportMode, store::Policy};
 use std::time::Duration;
 mod common;
 
@@ -10,10 +10,13 @@ async fn public_relay_pairs_and_forwards_without_udp() {
     tokio::time::timeout(Duration::from_secs(120), async {
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
-        let home = Node::open(a.path(), "home", None, TransportMode::RelayOnly)
+        let options = Options::default()
+            .transport(TransportMode::RelayOnly)
+            .require_hybrid(true);
+        let home = Node::open_cli_with_options(a.path(), "home", options.clone())
             .await
             .unwrap();
-        let phone = Node::open(b.path(), "phone", None, TransportMode::RelayOnly)
+        let phone = Node::open_cli_with_options(b.path(), "phone", options)
             .await
             .unwrap();
         assert!(
@@ -37,7 +40,11 @@ async fn public_relay_pairs_and_forwards_without_udp() {
             .await
             .unwrap();
         common::roundtrip(common::local_listener(&phone, &tunnel), 73).await;
-        assert_eq!(phone.snapshot()["peers"][0]["path"], "relay");
+        for node in [&home, &phone] {
+            let status = node.snapshot();
+            assert_eq!(status["peers"][0]["path"], "relay");
+            assert_eq!(status["peers"][0]["key_exchange_group"], "X25519MLKEM768");
+        }
         home.revoke(&phone.endpoint.id().to_string()).unwrap();
         assert!(phone.services(&id).await.is_err());
         phone.shutdown().await;

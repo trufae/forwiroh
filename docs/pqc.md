@@ -50,9 +50,9 @@ roadmap](https://www.iroh.computer/blog/iroh-the-nsa-and-pqc)
 
 ## Follow-ups
 
-- [ ] Report the negotiated peer key-exchange group in connection status. Add
+- [x] Report the negotiated peer key-exchange group in connection status. Add
   CI assertions for hybrid direct and relayed sessions, and for classical fallback.
-- [ ] Add an opt-in requirement for hybrid peer handshakes before pairing or
+- [x] Add an opt-in requirement for hybrid peer handshakes before pairing or
   forwarding. Enforcing the requirement on the peer connection lets the relay
   connection keep its own TLS compatibility policy. [Iroh connection
   API](https://github.com/n0-computer/iroh/blob/v1.6.0/iroh/src/endpoint/connection.rs)
@@ -62,3 +62,16 @@ roadmap](https://www.iroh.computer/blog/iroh-the-nsa-and-pqc)
 - [ ] Track Iroh's post-quantum endpoint identity design and review how to
   migrate saved peer identities when upstream publishes a proposal. [Iroh's
   roadmap](https://www.iroh.computer/blog/iroh-the-nsa-and-pqc)
+
+## Require a hybrid peer connection
+
+Start the daemon with `forwiroh serve --require-hybrid` to require
+`X25519MLKEM768` before exchanging pairing or forwarding data in either
+direction. In Rust, use `Options::default().require_hybrid(true)` with
+`Forwiroh::open_with_options`. The requirement applies to the end-to-end peer
+connection, including when it uses a relay. Classical-only peers can still
+connect to daemons started without the flag.
+
+After upgrading both devices, reconnect and check `forwiroh status`. A peer's
+`key_exchange_group` describes the same active connection as its `path`.
+It is null when that connection or its negotiated group is unavailable.

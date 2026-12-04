@@ -890,10 +890,114 @@ async fn disconnect_reports_reason_and_a_new_request_can_reconnect() {
     })
     .await
     .unwrap();
+    assert!(phone.snapshot()["peers"][0]["key_exchange_group"].is_null());
     phone.services(&home_id).await.unwrap();
     assert_eq!(phone.snapshot()["peers"][0]["connected"], true);
     phone.shutdown().await;
     home.shutdown().await;
+}
+
+#[tokio::test]
+async fn classical_peer_fallback_depends_on_hybrid_requirement() {
+    use forwiroh::{
+        Options, TransportMode,
+        pairing::Invitation,
+        store::{Peer, Store},
+        wire,
+    };
+    use iroh::{Endpoint, EndpointAddr, endpoint::presets};
+    use noq::rustls::NamedGroup;
+    use serde_json::json;
+
+    timeout(Duration::from_secs(30), async {
+        let mut provider = noq::rustls::crypto::aws_lc_rs::default_provider();
+        provider
+            .kx_groups
+            .retain(|group| group.name() == NamedGroup::X25519);
+        let classical = Endpoint::builder(presets::Minimal)
+            .crypto_provider(Arc::new(provider))
+            .alpns(vec![wire::ALPN.to_vec()])
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let addr = EndpointAddr::new(classical.id()).with_ip_addr(classical.bound_sockets()[0]);
+        let peer = addr.id.to_string();
+        let path = tempfile::tempdir().unwrap();
+        Store::open(path.path(), "node", None)
+            .unwrap()
+            .update(|state| {
+                state.peers.insert(
+                    peer.clone(),
+                    Peer {
+                        name: "classical".into(),
+                        device: "test".into(),
+                        addr: addr.clone(),
+                        policy: Policy::default(),
+                    },
+                );
+            })
+            .unwrap();
+
+        let options = Options::default().transport(TransportMode::LocalOnly);
+        let regular = Node::open_cli_with_options(path.path(), "node", options.clone())
+            .await
+            .unwrap();
+        let (_connection, services) = tokio::join!(
+            async {
+                let conn = classical.accept().await.unwrap().await.unwrap();
+                let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+                assert_eq!(
+                    wire::read::<Value>(&mut recv).await.unwrap(),
+                    json!({"op":"services"})
+                );
+                wire::write(&mut send, &json!({"data":null})).await.unwrap();
+                send.finish().unwrap();
+                assert!(recv.read_to_end(0).await.unwrap().is_empty());
+                conn
+            },
+            regular.services(&peer),
+        );
+        services.unwrap();
+        assert_eq!(
+            regular.snapshot()["peers"][0]["key_exchange_group"],
+            "X25519"
+        );
+        regular.shutdown().await;
+        drop(regular);
+
+        let strict = Node::open_cli_with_options(path.path(), "node", options.require_hybrid(true))
+            .await
+            .unwrap();
+        let invitation = Invitation::new(addr, "classical".into())
+            .unwrap()
+            .uri()
+            .unwrap();
+        let ((), pairing, services) = tokio::join!(
+            async {
+                for _ in 0..2 {
+                    let conn = classical.accept().await.unwrap().await.unwrap();
+                    assert!(conn.accept_bi().await.is_err());
+                }
+            },
+            strict.pair(&invitation, "test"),
+            strict.services(&peer),
+        );
+        assert!(pairing.unwrap_err().to_string().contains("X25519MLKEM768"));
+        assert!(services.unwrap_err().to_string().contains("X25519MLKEM768"));
+        let close = match classical.connect(strict.endpoint.addr(), wire::ALPN).await {
+            Ok(conn) => conn.closed().await.to_string(),
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(close.contains("X25519MLKEM768 required"), "{close}");
+        assert_eq!(strict.snapshot()["peers"][0]["connected"], false);
+        strict.shutdown().await;
+        classical.close().await;
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

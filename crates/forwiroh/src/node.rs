@@ -1,4 +1,5 @@
 use crate::{
+    Options,
     control::{CommandError, ErrorCode},
     pairing::{self, Invitation},
     store::{Peer, Policy, Store},
@@ -10,6 +11,7 @@ use iroh::{
     Endpoint, EndpointAddr, EndpointId,
     endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets},
 };
+use noq::{crypto::rustls::HandshakeData, rustls::NamedGroup};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -268,6 +270,7 @@ pub enum TransportMode {
 }
 pub struct Node {
     pub endpoint: Endpoint,
+    require_hybrid: bool,
     pub(crate) store: Mutex<Store>,
     invitations: Mutex<HashMap<String, Invitation>>,
     pairing: Mutex<Option<CancellationToken>>,
@@ -291,11 +294,19 @@ impl Node {
     /// Open a command-line process without an Android Java Application context.
     /// Android uses Iroh's public DNS fallbacks instead of its JNI system reader.
     pub async fn open_cli(path: &Path, name: &str, mode: TransportMode) -> Result<Arc<Self>> {
+        Self::open_cli_with_options(path, name, Options::default().transport(mode)).await
+    }
+
+    pub async fn open_cli_with_options(
+        path: &Path,
+        name: &str,
+        options: Options,
+    ) -> Result<Arc<Self>> {
         #[cfg(target_os = "android")]
         let dns = Some(iroh::dns::DnsResolver::builder().build());
         #[cfg(not(target_os = "android"))]
         let dns = None;
-        Self::open_with_dns(path, name, None, mode, dns).await
+        Self::open_with_dns(path, name, options, dns).await
     }
 
     pub async fn open(
@@ -304,18 +315,27 @@ impl Node {
         key: Option<[u8; 32]>,
         mode: TransportMode,
     ) -> Result<Arc<Self>> {
-        Self::open_with_dns(path, name, key, mode, None).await
+        Self::open_with_dns(
+            path,
+            name,
+            Options {
+                transport: mode,
+                identity: key,
+                ..Options::default()
+            },
+            None,
+        )
+        .await
     }
 
-    async fn open_with_dns(
+    pub(crate) async fn open_with_dns(
         path: &Path,
         name: &str,
-        key: Option<[u8; 32]>,
-        mode: TransportMode,
+        options: Options,
         dns: Option<iroh::dns::DnsResolver>,
     ) -> Result<Arc<Self>> {
         pairing::validate_name(name)?;
-        let store = Store::open(path, name, key)?;
+        let store = Store::open(path, name, options.identity)?;
         let cfg = QuicTransportConfig::builder()
             .max_concurrent_bidi_streams(64u32.into())
             .max_concurrent_uni_streams(0u32.into())
@@ -334,20 +354,21 @@ impl Node {
             .datagram_send_buffer_size(256 * 1024)
             .build();
         let mut builder = Endpoint::builder(presets::N0)
+            .crypto_provider(Arc::new(crate::peer_crypto_provider()))
             .secret_key(store.key.clone())
             .alpns(vec![wire::ALPN.to_vec()])
             .transport_config(cfg);
         if let Some(dns) = dns {
             builder = builder.dns_resolver(dns);
         }
-        if mode == TransportMode::LocalOnly {
+        if options.transport == TransportMode::LocalOnly {
             builder = builder
                 .relay_mode(iroh::RelayMode::Disabled)
                 .clear_address_lookup()
                 .clear_ip_transports()
                 .bind_addr("127.0.0.1:0")?;
         }
-        if mode == TransportMode::RelayOnly {
+        if options.transport == TransportMode::RelayOnly {
             builder = builder.clear_ip_transports();
         }
         let endpoint = builder.bind().await?;
@@ -366,6 +387,7 @@ impl Node {
         let (events, _) = broadcast::channel(128);
         let node = Arc::new(Self {
             endpoint,
+            require_hybrid: options.require_hybrid,
             store: Mutex::new(store),
             invitations: Mutex::default(),
             pairing: Mutex::default(),
@@ -407,7 +429,9 @@ impl Node {
         let peers: Vec<Value> = store.state.peers.iter().map(|(id, p)| {
             let active = connections.get(id).and_then(|v| v.iter().rev().find(|c| c.close_reason().is_none()));
             json!({"id":id,"name":p.name,"device":p.device,"policy":p.policy,"connected":active.is_some(),
-                "path":active.map(connection_path),"policy_revision":crate::store::policy_revision(&p.policy).ok()})
+                "path":active.map(connection_path),
+                "key_exchange_group":active.and_then(peer_key_exchange_group).map(|group| format!("{group:?}")),
+                "policy_revision":crate::store::policy_revision(&p.policy).ok()})
         }).collect();
         let tunnels: Vec<Value> = self
             .tunnels
@@ -667,7 +691,7 @@ impl Node {
                                 .and_then(|result| result.context("incoming handshake failed")),
                         };
                         drop(permit);
-                        let connection = match result {
+                        let connection = match result.and_then(|conn| n.check_peer_key_exchange(conn)) {
                             Ok(connection) => connection,
                             Err(error) => {
                                 n.emit(json!({"event":"connection_error","stage":"handshake","error":format!("{error:#}")}));
@@ -684,6 +708,15 @@ impl Node {
             }
         }
     }
+    fn check_peer_key_exchange(&self, conn: Connection) -> Result<Connection> {
+        if self.require_hybrid && peer_key_exchange_group(&conn) != Some(NamedGroup::X25519MLKEM768)
+        {
+            conn.close(1u32.into(), b"X25519MLKEM768 required");
+            bail!("peer connection requires X25519MLKEM768");
+        }
+        Ok(conn)
+    }
+
     async fn incoming(self: Arc<Self>, conn: Connection, deadline: Instant) -> Result<()> {
         let peer = conn.remote_id().to_string();
         if !self.store.lock().unwrap().state.peers.contains_key(&peer) {
@@ -888,6 +921,7 @@ impl Node {
             self.endpoint.connect(invite.addr.clone(), wire::ALPN),
         )
         .await??;
+        let conn = self.check_peer_key_exchange(conn)?;
         let _connection = PairConnection(conn.clone());
         let result = async {
             let (mut send, mut recv) = conn.open_bi().await?;
@@ -989,7 +1023,7 @@ impl Node {
                     .and_then(|result| result.context("peer connection failed"))
             },
         };
-        let conn = match result {
+        let conn = match result.and_then(|conn| self.check_peer_key_exchange(conn)) {
             Ok(conn) => conn,
             Err(error) => {
                 self.emit(
@@ -1456,6 +1490,13 @@ impl Node {
         Ok(())
     }
 }
+fn peer_key_exchange_group(conn: &Connection) -> Option<NamedGroup> {
+    conn.handshake_data()?
+        .downcast::<HandshakeData>()
+        .ok()?
+        .negotiated_key_exchange_group
+}
+
 fn connection_path(conn: &Connection) -> &'static str {
     if conn.paths().iter().any(|p| p.is_selected() && p.is_ip()) {
         "direct"

@@ -48,6 +48,7 @@ pub struct Peer {
     pub device: String,
     pub connected: bool,
     pub path: Option<String>,
+    pub key_exchange_group: Option<String>,
     pub policy: PeerPolicy,
     pub policy_revision: Option<String>,
 }

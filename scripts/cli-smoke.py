@@ -61,10 +61,14 @@ def expect_error(root, command, message, code='invalid_command'):
     assert message in reply['error'],reply
 with tempfile.TemporaryDirectory() as tmp:
     roots=[Path(tmp)/'home',Path(tmp)/'phone']; processes=[]
+    hybrid_required = roots[1]
     try:
         for root in roots:
+            command = [binary, '--state', str(root), 'serve', '--name', root.name, '--offline']
+            if root == hybrid_required:
+                command.append('--require-hybrid')
             with root.with_suffix('.log').open('w') as output:
-                processes.append(subprocess.Popen([binary,'--state',str(root),'serve','--name',root.name,'--offline'],stdout=output,stderr=subprocess.PIPE))
+                processes.append(subprocess.Popen(command, stdout=output, stderr=subprocess.PIPE))
         for root in roots:
             deadline=time.monotonic()+10
             while not (root/'control.sock').exists():
@@ -74,7 +78,9 @@ with tempfile.TemporaryDirectory() as tmp:
             api=rpc(root,{'op':'api_info'})
             assert api['control_api_version']==1 and api['c_abi_version']==1
             assert api['aliases']['forward_start']=='forward' and 'vpn_packet' not in api['backends']
-            assert f'Version: {version}\n' in root.with_suffix('.log').read_text()
+            startup = root.with_suffix('.log').read_text()
+            assert f'Version: {version}\n' in startup
+            assert ('add --require-hybrid' in startup) == (root != hybrid_required), startup
             fixtures=Path(__file__).resolve().parents[1]/'crates/forwiroh/tests/fixtures/control-errors.json'
             for fixture in json.loads(fixtures.read_text()):
                 if sys.platform=='linux' and fixture.get('platform')=='non_linux':continue
