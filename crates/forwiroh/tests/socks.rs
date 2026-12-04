@@ -43,6 +43,7 @@ async fn socks_connect_remote_dns_and_destination_denial() {
     for (host, port) in [
         ("localhost", addr.port()),
         ("127.0.0.1", addr.port()),
+        ("::ffff:127.0.0.1", addr.port()),
         ("::1", ipv6.port()),
     ] {
         let mut socket = Socks5Stream::connect(listen, host.into(), port, Config::default())

@@ -20,7 +20,18 @@ pub async fn connect_allowed(policy: &Policy, host: &str, port: u16) -> Result<T
     timeout(SETUP_TIMEOUT, async {
         // Resolve once on the exit and connect to the exact checked numeric address.
         // Every answer must be allowed: mixed DNS answers cannot bypass the policy.
-        let addresses: Vec<_> = lookup_host((host, port)).await?.take(17).collect();
+        let addresses: Vec<_> = lookup_host((host, port))
+            .await?
+            .take(17)
+            .map(|mut addr| {
+                // Mapped addresses use the IPv4 policy and socket.
+                let ip = addr.ip().to_canonical();
+                if ip != addr.ip() {
+                    addr.set_ip(ip);
+                }
+                addr
+            })
+            .collect();
         ensure!(
             !addresses.is_empty() && addresses.len() <= 16,
             "invalid DNS result count"
