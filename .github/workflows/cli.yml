@@ -43,8 +43,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: |
@@ -56,7 +56,7 @@ jobs:
       - name: Install musl toolchain
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         if: contains(matrix.target, 'android')
         with:
           packages: platform-tools
@@ -119,7 +119,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/test-install.ps1 -Archive 'dist/cli/forwiroh-${{ matrix.target }}.zip'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}
           path: dist/cli/*
@@ -128,7 +128,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           pattern: cli-*
@@ -137,7 +137,7 @@ jobs:
       - run: python3 scripts/package-cli.py --assemble
       - run: cd dist/cli && sha256sum --check CLI-SHA256SUMS
       - run: python3 scripts/test-install.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Forwiroh-CLI
           path: dist/cli/*

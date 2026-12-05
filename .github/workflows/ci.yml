@@ -17,7 +17,7 @@ jobs:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           rustup toolchain install --profile minimal --no-self-update
           rustup component add rustfmt clippy
@@ -48,7 +48,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           rustup toolchain install --profile minimal --no-self-update
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
@@ -68,7 +68,7 @@ jobs:
           xcodebuild -project apps/ios/Forwiroh.xcodeproj -scheme Forwiroh
           -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
           -derivedDataPath DerivedData/simulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Forwiroh-unsigned-device-and-simulator
           path: DerivedData/*/Build/Products/Release-*/*.app
@@ -77,16 +77,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - run: |
           rustup toolchain install --profile minimal --no-self-update
           rustup target add aarch64-linux-android x86_64-linux-android
@@ -113,7 +113,7 @@ jobs:
           disable-animations: true
           working-directory: apps/android
           script: ./gradlew --no-daemon connectedDebugAndroidTest
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: Forwiroh-android-debug
@@ -128,7 +128,7 @@ jobs:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@v2
         with:
@@ -147,7 +147,7 @@ jobs:
         run: >-
           FORWIROH_STATE=$RUNNER_TEMP/forwiroh-ui-test FORWIROH_UI_SMOKE=1
           G_DEBUG=fatal-criticals xvfb-run -a dbus-run-session -- apps/gtk/build/forwiroh-gtk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
         with:
           name: Forwiroh-macOS
