@@ -33,7 +33,7 @@ main() {
         latest=$(curl -fsSLI --proto '=https' -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
         version=${latest##*/}
     fi
-    expr "$version" : 'v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null || {
+    expr "${version#v}" : '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null || {
         echo "Invalid release tag: $version" >&2; exit 1;
     }
     base=https://github.com/$repo/releases/download/$version

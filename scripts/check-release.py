@@ -96,8 +96,8 @@ def set_version(current, requested):
 def check_release(version, tag):
     if not STABLE_VERSION.fullmatch(version):
         sys.exit(f"Expected a stable semantic version, got {version!r}")
-    if tag is not None and tag != f"v{version}":
-        sys.exit(f"Tag {tag!r} does not match Cargo.toml version v{version}")
+    if tag is not None and tag.removeprefix("v") != version:
+        sys.exit(f"Tag {tag!r} does not match Cargo.toml version {version}")
 
     locked = {
         package["name"]: package["version"]
@@ -120,7 +120,7 @@ def check_release(version, tag):
     notes = ROOT / "docs/releases" / f"{version}.md"
     if not notes.is_file():
         sys.exit(f"Missing release notes: {notes.relative_to(ROOT)}")
-    print(f"Release v{version}: versions and release notes agree")
+    print(f"Release {version}: versions and release notes agree")
 
 
 def main():

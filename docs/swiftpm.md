@@ -282,9 +282,9 @@ git add Cargo.toml Cargo.lock apps/android/app/build.gradle apps/gtk/meson.build
   apps/ios/Forwiroh/Info.plist apps/ios/PacketTunnel/Info.plist \
   apps/macos/Forwiroh/Info.plist docs/releases/X.Y.Z.md
 git commit -m "Release X.Y.Z"
-git tag -a vX.Y.Z -m "Forwiroh X.Y.Z"
+git tag -a X.Y.Z -m "Forwiroh X.Y.Z"
 git push origin main
-git push origin vX.Y.Z
+git push origin refs/tags/X.Y.Z
 ```
 
 The tag must match the workspace version. The SwiftPM workflow builds and tests
@@ -297,12 +297,12 @@ Only the final publishing job has permission to write releases. Pull requests
 and manual runs with no `release_tag` upload Actions artifacts.
 
 If an existing tag failed before publishing, dispatch the workflow from `main`
-with `release_tag=vX.Y.Z`. The workflow checks that the tagged source matches
-the dispatch commit. CI workflow files, this guide, and that version's release
-notes may differ.
+with its exact tag name. This also accepts older `vX.Y.Z` tags. The workflow
+checks that the tagged source matches the dispatch commit. CI workflow files,
+this guide, and that version's release notes may differ.
 
 ```sh
-gh workflow run swiftpm.yml --ref main -f release_tag=vX.Y.Z
+gh workflow run swiftpm.yml --ref main -f release_tag=X.Y.Z
 ```
 
 The source tag itself remains a Rust source checkout. Consumers use the full ZIP

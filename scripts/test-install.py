@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class InstallerTest(unittest.TestCase):
     def run_installer(self, system='Linux', machine='x86_64', android=False,
-                      corrupt=False, missing=False, pinned=False):
+                      corrupt=False, missing=False, pinned=False, tag='0.1.1'):
         with tempfile.TemporaryDirectory(prefix='installer-test-') as directory:
             base = Path(directory)
             fixtures = base / 'fixtures'
@@ -72,9 +72,9 @@ while [ "$#" -gt 0 ]; do
 done
 printf '%s\\n' "$url" >> "$MOCK_REQUESTS"
 if [ "$head" = true ]; then
- printf 'https://github.com/trufae/forwiroh/releases/tag/v0.1.1'
+ printf 'https://github.com/trufae/forwiroh/releases/tag/%s' "$MOCK_TAG"
 else
- case "$url" in */releases/download/v0.1.1/*) ;; *) exit 98 ;; esac
+ case "$url" in */releases/download/"$MOCK_TAG"/*) ;; *) exit 98 ;; esac
  cp "$MOCK_FIXTURES/${url##*/}" "$output"
 fi
 ''')
@@ -84,11 +84,11 @@ fi
                        MOCK_MACHINE=machine, MOCK_SYSTEM=system,
                        MOCK_KERNEL='Android' if android else 'GNU/Linux',
                        MOCK_FIXTURES=str(fixtures), MOCK_REQUESTS=str(base / 'requests'),
-                       FORWIROH_INSTALL_DIR=str(destination))
+                       MOCK_TAG=tag, FORWIROH_INSTALL_DIR=str(destination))
             for name in ('ANDROID_ROOT', 'FORWIROH_VERSION', 'FORWIROH_REPOSITORY'):
                 env.pop(name, None)
             if pinned:
-                env['FORWIROH_VERSION'] = 'v0.1.1'
+                env['FORWIROH_VERSION'] = tag
             result = subprocess.run(['sh', str(ROOT / 'install.sh')], env=env,
                                     text=True, capture_output=True, timeout=15)
             if corrupt or missing or machine == 'unsupported':
@@ -99,7 +99,7 @@ fi
                 self.assertEqual(installed.read_bytes(), payload)
                 self.assertTrue(os.access(installed, os.X_OK))
                 requests = (base / 'requests').read_text().splitlines()
-                self.assertTrue(all('/download/v0.1.1/' in url for url in requests if not url.endswith('/latest')))
+                self.assertTrue(all(f'/download/{tag}/' in url for url in requests if not url.endswith('/latest')))
                 if pinned:
                     self.assertFalse(any(url.endswith('/latest') for url in requests))
 
@@ -120,7 +120,12 @@ fi
         self.run_installer(missing=True)
 
     def test_pinned_version(self):
-        self.run_installer(pinned=True)
+        for tag in ('0.1.1', 'v0.1.1'):
+            with self.subTest(tag=tag):
+                self.run_installer(pinned=True, tag=tag)
+
+    def test_latest_legacy_release(self):
+        self.run_installer(tag='v0.1.1')
 
     def test_rejects_unsupported_architecture(self):
         self.run_installer(machine='unsupported')

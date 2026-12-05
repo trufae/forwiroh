@@ -1,7 +1,7 @@
 name: SwiftPM binaries and releases
 on:
   push:
-    tags: ['v*']
+    tags: ['[0-9]*']
   workflow_dispatch:
     inputs:
       release_tag:

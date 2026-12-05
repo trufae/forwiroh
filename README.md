@@ -116,8 +116,9 @@ The installers select x86_64 or arm64, pin the latest stable release, and verify
 the archive against its `CLI-SHA256SUMS` before installing. The shell installer
 uses `~/.local/bin` (or `$PREFIX/bin` in Termux); PowerShell uses
 `%LOCALAPPDATA%\forwiroh\bin` and adds it to your user PATH. Set
-`FORWIROH_INSTALL_DIR` to choose another directory, or `FORWIROH_VERSION=vX.Y.Z`
-to pin a version. No Rust compiler is needed.
+`FORWIROH_INSTALL_DIR` to choose another directory, or `FORWIROH_VERSION` to pin
+an exact release tag (`X.Y.Z` for new releases, `vX.Y.Z` for older releases).
+No Rust compiler is needed.
 
 Manual downloads are under [Releases](https://github.com/trufae/forwiroh/releases):
 

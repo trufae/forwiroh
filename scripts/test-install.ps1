@@ -14,17 +14,19 @@ try {
     [IO.File]::WriteAllText((Join-Path $fixtureRoot 'CLI-SHA256SUMS'), "$fixtureChecksum  $(Split-Path $Archive -Leaf)`n")
     function Invoke-WebRequest {
         param([string]$Uri, [switch]$UseBasicParsing, [string]$OutFile)
-        if ($Uri -notlike 'https://github.com/trufae/forwiroh/releases/download/v0.1.1/*') {
+        if ($Uri -notlike "https://github.com/trufae/forwiroh/releases/download/$env:FORWIROH_VERSION/*") {
             throw "Unexpected download: $Uri"
         }
         $source = Join-Path $env:FORWIROH_TEST_FIXTURE ($Uri.Split('/')[-1])
         if ($OutFile) { Copy-Item $source $OutFile } else { [pscustomobject]@{Content = [IO.File]::ReadAllText($source)} }
     }
-    $env:FORWIROH_VERSION = 'v0.1.1'
-    $env:FORWIROH_INSTALL_DIR = Join-Path $fixtureRoot 'install with spaces'
-    & "$PSScriptRoot/../install.ps1"
-    $installedBinary = Join-Path $env:FORWIROH_INSTALL_DIR 'forwiroh.exe'
-    if (-not (Test-Path $installedBinary)) { throw 'CLI was not installed' }
+    foreach ($tag in 'v0.1.1', '0.1.1') {
+        $env:FORWIROH_VERSION = $tag
+        $env:FORWIROH_INSTALL_DIR = Join-Path $fixtureRoot "install $tag"
+        $installedBinary = Join-Path $env:FORWIROH_INSTALL_DIR 'forwiroh.exe'
+        & "$PSScriptRoot/../install.ps1"
+        if (-not (Test-Path $installedBinary)) { throw "CLI was not installed for $tag" }
+    }
     $installedChecksum = (Get-FileHash $installedBinary -Algorithm SHA256).Hash
     # A corrupt update must leave the working executable untouched.
     [IO.File]::AppendAllText($fixtureArchive, 'corrupted')

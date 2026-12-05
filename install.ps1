@@ -5,7 +5,7 @@ $version = $env:FORWIROH_VERSION
 if (-not $version) {
     $version = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name
 }
-if ($version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid release tag: $version" }
+if ($version -cnotmatch '\Av?[0-9]+\.[0-9]+\.[0-9]+\z') { throw "Invalid release tag: $version" }
 $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 $target = switch ($architecture) {
     'X64' { 'x86_64-pc-windows-msvc' }
