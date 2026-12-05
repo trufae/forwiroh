@@ -537,6 +537,9 @@ impl Node {
         {
             let mut store = self.store.lock().unwrap();
             Self::check_policy_update(&store, &id, &policy)?;
+            if store.state.peers[&id].policy == policy {
+                return Ok(());
+            }
             store.update(|s| s.peers.get_mut(&id).unwrap().policy = policy)?;
         }
         self.disconnect(&id);
@@ -560,6 +563,9 @@ impl Node {
                 .context("peer removed")?
                 .policy
                 .clone();
+            if policy.services.get(&service) == Some(&destination) {
+                return Ok(());
+            }
             policy.services.insert(service, destination);
             policy.validate()?;
             Self::check_policy_update(&store, &id, &policy)?;
@@ -996,6 +1002,8 @@ impl Node {
         if let Some(conn) = self.cached_connection(&id, excluding) {
             return Ok((conn, true));
         }
+        // Queueing behind another dial is part of this caller's setup budget.
+        let deadline = Instant::now() + SETUP_TIMEOUT;
         let dial = {
             let mut dialing = self.dialing.lock().unwrap();
             dialing.retain(|_, gate| Arc::strong_count(gate) > 1);
@@ -1004,7 +1012,7 @@ impl Node {
         let _dial = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => bail!("stopping"),
-            guard = dial.lock() => guard,
+            guard = timeout_at(deadline, dial.lock()) => guard.context("timed out waiting for peer dial")?,
         };
         if let Some(conn) = self.cached_connection(&id, excluding) {
             return Ok((conn, true));
@@ -1018,7 +1026,7 @@ impl Node {
         let result = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => Err(anyhow::anyhow!("stopping")),
-            result = timeout(SETUP_TIMEOUT, self.endpoint.connect(p.addr, wire::ALPN)) => {
+            result = timeout_at(deadline, self.endpoint.connect(p.addr, wire::ALPN)) => {
                 result.context("peer connection timed out")
                     .and_then(|result| result.context("peer connection failed"))
             },
@@ -1239,8 +1247,9 @@ impl Node {
                     return Err(error);
                 }
                 // Keep existing streams alive and share a replacement dial with other retries.
+                let id = peer_id.to_string();
                 conn = self
-                    .connection_excluding(&peer_id.to_string(), Some(conn.stable_id()))
+                    .connection_excluding(&id, Some(conn.stable_id()))
                     .await
                     .map_err(PeerDialError)?
                     .0;
@@ -1248,7 +1257,16 @@ impl Node {
                     conn.remote_id() == peer_id,
                     "peer changed during stream retry"
                 );
-                Self::request(&conn, req).await?
+                let result = Self::request(&conn, req).await?;
+                // A fallback can be older than the stalled connection. Prefer the
+                // one that answered so the next stream avoids another timeout.
+                if let Some(list) = self.connections.lock().unwrap().get_mut(&id)
+                    && let Some(index) = list.iter().position(|c| c.stable_id() == conn.stable_id())
+                {
+                    let last = list.len() - 1;
+                    list.swap(index, last);
+                }
+                result
             }
         };
         Ok((conn, streams, reply.check()?, permit))

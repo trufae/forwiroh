@@ -515,6 +515,50 @@ async fn forward_reports_ready_and_remote_tcp_failure() {
 }
 
 #[tokio::test]
+async fn reapplying_policy_keeps_an_open_forward_alive() {
+    let (_a, _b, home, phone) = nodes().await;
+    let (target, echo) = echo().await;
+    let policy = Policy {
+        restricted: true,
+        services: [("echo".into(), target.to_string())].into(),
+        ..Policy::default()
+    };
+    home.set_pairing_policy(policy.clone()).unwrap();
+    let home_id = pair(&home, &phone).await;
+    let phone_id = phone.endpoint.id().to_string();
+    let mut events = phone.subscribe();
+    let tunnel = phone
+        .forward(&home_id, "127.0.0.1:0".parse().unwrap(), "echo".into())
+        .await
+        .unwrap();
+    let mut socket = TcpStream::connect(local_listener(&phone, &tunnel))
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(10), async {
+        while events.recv().await.unwrap()["event"] != "tunnel_ready" {}
+        socket.write_all(b"before ").await.unwrap();
+        home.set_policy(&phone_id, policy).unwrap();
+        home.command(forwiroh::control::Command::PeerAllow {
+            peer: phone_id,
+            service: "echo".into(),
+            destination: target.to_string(),
+        })
+        .await
+        .unwrap();
+        socket.write_all(b"after").await.unwrap();
+        socket.shutdown().await.unwrap();
+        let mut response = Vec::new();
+        socket.read_to_end(&mut response).await.unwrap();
+        assert_eq!(response, b"before after");
+    })
+    .await
+    .unwrap();
+    phone.shutdown().await;
+    home.shutdown().await;
+    echo.abort();
+}
+
+#[tokio::test]
 async fn forward_reports_missing_peer_trust_after_revocation() {
     let (_a, _b, home, phone) = nodes().await;
     let home_id = pair(&home, &phone).await;
@@ -830,6 +874,23 @@ async fn stalled_peer_does_not_block_other_peers_and_shutdown_cancels_dial() {
     let home_id = pair(&home, &phone).await;
     let laptop_id = pair(&laptop, &phone).await;
     phone.services(&home_id).await.unwrap();
+    let missing = missing_id.to_string();
+    let mut first = Box::pin(phone.services(&missing));
+    let mut second = Box::pin(phone.services(&missing));
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(futures_util::poll!(&mut second).is_pending());
+    tokio::time::pause();
+    let (first, second) = timeout(
+        forwiroh::wire::SETUP_TIMEOUT + Duration::from_secs(1),
+        async { tokio::join!(first, second) },
+    )
+    .await
+    .expect("two callers must not wait for two serial dial timeouts");
+    tokio::time::resume();
+    assert!(first.is_err());
+    assert!(second.is_err());
+    while blackhole.try_recv_from(&mut [0; 64]).is_ok() {}
+
     let mut events = phone.subscribe();
     let pending = {
         let phone = phone.clone();
@@ -1059,7 +1120,7 @@ async fn stalled_cached_connection_is_bypassed_without_closing_existing_streams(
         .unwrap();
     let (echo_address, echo) = echo().await;
 
-    timeout(Duration::from_secs(30), async {
+    timeout(Duration::from_secs(60), async {
         let (original, first) = tokio::join!(
             async {
                 let connection = remote.accept().await.unwrap().await.unwrap();
@@ -1083,7 +1144,7 @@ async fn stalled_cached_connection_is_bypassed_without_closing_existing_streams(
         );
         active_send.write_all(b"before ").await.unwrap();
 
-        let ((), first, second) = tokio::join!(
+        let (replacement, first, second) = tokio::join!(
             async {
                 let _first_stalled = services_stream(&original).await;
                 let _second_stalled = services_stream(&original).await;
@@ -1105,12 +1166,41 @@ async fn stalled_cached_connection_is_bypassed_without_closing_existing_streams(
                     client.services(&peer)
                 );
                 assert_eq!(next.unwrap(), json!("replacement"));
+
+                replacement
             },
             client.services(&peer),
             client.services(&peer)
         );
         assert_eq!(first.unwrap(), json!("replacement"));
         assert_eq!(second.unwrap(), json!("replacement"));
+
+        // The newest connection can stall too. Once the older route
+        // succeeds, the next request should use it directly.
+        let ((), recovered) = tokio::join!(
+            async {
+                let _stalled = services_stream(&replacement).await;
+                tokio::time::pause();
+                tokio::time::advance(wire::SETUP_TIMEOUT).await;
+                tokio::time::resume();
+                reply(services_stream(&original).await, "original").await;
+            },
+            client.services(&peer)
+        );
+        assert_eq!(recovered.unwrap(), json!("original"));
+        let ((), next) = tokio::join!(
+            async {
+                let next = tokio::select! {
+                    _ = services_stream(&replacement) => {
+                        panic!("another request was sent to the stalled connection");
+                    }
+                    stream = services_stream(&original) => stream,
+                };
+                reply(next, "original").await;
+            },
+            client.services(&peer)
+        );
+        assert_eq!(next.unwrap(), json!("original"));
     })
     .await
     .unwrap();
