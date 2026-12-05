@@ -4,8 +4,12 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: Existing version tag to publish (optional)
+        required: false
+        type: string
       release_base_url:
-        description: Immutable HTTPS asset directory (optional; prepares remote manifest, does not publish)
+        description: Immutable HTTPS asset directory for preview builds (optional)
         required: false
         type: string
   pull_request:
@@ -13,28 +17,44 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: swiftpm-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  group: swiftpm-${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   cli:
+    needs: validate
     uses: ./.github/workflows/cli.yml
   android-apk:
+    needs: validate
     uses: ./.github/workflows/android-apk.yml
   windows:
     needs: validate
     uses: ./.github/workflows/windows-swiftpm.yml
   validate:
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      tag_commit: ${{ steps.check.outputs.tag_commit }}
     steps:
       - uses: actions/checkout@v7
       - name: Check release versions and tag
+        id: check
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+          DISPATCH_TAG: ${{ inputs.release_tag }}
         run: |
           args=()
-          if [ "$REF_TYPE" = tag ]; then args+=("$REF_NAME"); fi
+          if [ -n "$RELEASE_TAG" ]; then args+=("$RELEASE_TAG"); fi
           python3 scripts/check-release.py "${args[@]}"
+          tag_commit=$(git rev-parse HEAD)
+          if [ -n "$DISPATCH_TAG" ]; then
+            git fetch --no-tags origin "refs/tags/$RELEASE_TAG"
+            tag_commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+            git diff --name-only --exit-code "$tag_commit" HEAD -- . \
+              ':(exclude).github/workflows/**' \
+              ':(exclude)docs/swiftpm.md' \
+              ":(exclude)docs/releases/${RELEASE_TAG#v}.md"
+          fi
+          printf 'tag=%s\ntag_commit=%s\n' "$RELEASE_TAG" "$tag_commit" >> "$GITHUB_OUTPUT"
   apple:
     needs: validate
     runs-on: macos-15
@@ -145,10 +165,12 @@ jobs:
           name: libraries-android
           path: dist/libraries/
   assemble:
-    needs: [apple, linux, android, windows, cli, android-apk]
+    needs: [validate, apple, linux, android, windows, cli, android-apk]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag && needs.validate.outputs.tag_commit || '' }}
       - uses: actions/download-artifact@v4
         with:
           pattern: libraries-*
@@ -157,11 +179,11 @@ jobs:
       - name: Assemble all release binaries
         env:
           RELEASE_BASE_URL: ${{ inputs.release_base_url }}
-          REF_TYPE: ${{ github.ref_type }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
         run: |
           args=(--require-all)
-          if [ "$REF_TYPE" = tag ]; then
-            RELEASE_BASE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          if [ -n "$RELEASE_TAG" ]; then
+            RELEASE_BASE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
           fi
           if [ -n "$RELEASE_BASE_URL" ]; then args+=(--release-base-url "$RELEASE_BASE_URL"); fi
           python3 scripts/package-swift.py "${args[@]}"
@@ -187,8 +209,8 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: assemble
+    if: needs.validate.outputs.tag != '' && (github.event_name == 'push' || inputs.release_tag)
+    needs: [validate, assemble]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -205,8 +227,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          TAG_COMMIT: ${{ needs.validate.outputs.tag_commit }}
         run: |
+          git fetch --no-tags origin "refs/tags/$RELEASE_TAG"
+          if [ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$TAG_COMMIT" ]; then
+            echo "Release tag $RELEASE_TAG moved during the build" >&2
+            exit 1
+          fi
           gh release create "$RELEASE_TAG" dist/*.zip dist/*.tar.gz dist/*.apk dist/SHA256SUMS dist/CLI-SHA256SUMS dist/ANDROID-SHA256SUMS dist/install.sh dist/install.ps1 \
             --verify-tag --title "Forwiroh ${RELEASE_TAG#v}" \
             --notes-file "docs/releases/${RELEASE_TAG#v}.md"

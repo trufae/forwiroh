@@ -294,7 +294,16 @@ the release and uploads both package ZIPs, both binary ZIPs, the CLI archives,
 both installers, the Android debug APK, `SHA256SUMS`, `CLI-SHA256SUMS`, and
 `ANDROID-SHA256SUMS`.
 Only the final publishing job has permission to write releases. Pull requests
-and manual runs upload Actions artifacts without publishing a release.
+and manual runs with no `release_tag` upload Actions artifacts.
+
+If an existing tag failed before publishing, dispatch the workflow from `main`
+with `release_tag=vX.Y.Z`. The workflow checks that the tagged source matches
+the dispatch commit. CI workflow files, this guide, and that version's release
+notes may differ.
+
+```sh
+gh workflow run swiftpm.yml --ref main -f release_tag=vX.Y.Z
+```
 
 The source tag itself remains a Rust source checkout. Consumers use the full ZIP
 offline or the smaller remote ZIP, which downloads the binaries on first build.
