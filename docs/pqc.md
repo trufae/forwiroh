@@ -1,6 +1,6 @@
 # Post-quantum security
 
-Status as of December 4, 2026. Forwiroh prefers the hybrid TLS key exchange
+Forwiroh prefers the hybrid TLS key exchange
 `X25519MLKEM768`. Upgraded peers can negotiate it on direct and relayed
 connections. Older peers can connect with classical TLS key exchange.
 
@@ -48,6 +48,19 @@ roadmap](https://www.iroh.computer/blog/iroh-the-nsa-and-pqc)
   [Approval policy](https://github.com/trufae/forwiroh/commit/a57dee5) ·
   [Restricted pairing default](https://github.com/trufae/forwiroh/commit/23e7df7)
 
+## Iroh and noq 1.7.0
+
+[Iroh 1.7.0](https://github.com/n0-computer/iroh/releases/tag/v1.7.0)
+prefers hybrid key exchange by default and offers a ring backend with ML-KEM.
+Forwiroh keeps AWS-LC for both the endpoint and its HTTPS connections. A
+relay's own TLS negotiation is independent of the encrypted peer connection.
+The upgrade leaves Ed25519 identities and existing pairings intact.
+
+The negotiated group comes from noq handshake data. Iroh's
+[`key_exchange_group()` helper](https://docs.rs/crate/iroh/1.7.0/source/src/endpoint/connection.rs)
+is test-only. Keep the two crate pins aligned until a public accessor can
+replace the downcast. A missing group fails closed in strict mode.
+
 ## Follow-ups
 
 - [x] Report the negotiated peer key-exchange group in connection status. Add
@@ -55,10 +68,11 @@ roadmap](https://www.iroh.computer/blog/iroh-the-nsa-and-pqc)
 - [x] Add an opt-in requirement for hybrid peer handshakes before pairing or
   forwarding. Enforcing the requirement on the peer connection lets the relay
   connection keep its own TLS compatibility policy. [Iroh connection
-  API](https://github.com/n0-computer/iroh/blob/v1.6.0/iroh/src/endpoint/connection.rs)
-- [ ] Track the upstream fix for rejected QUIC handshakes that span two Initial
-  packets. The larger hybrid key share can trigger the timeout. [noq
-  #892](https://github.com/n0-computer/noq/issues/892)
+  API](https://github.com/n0-computer/iroh/blob/v1.7.0/iroh/src/endpoint/connection.rs)
+- [x] Upgrade to noq 1.7.0 for [noq #892](https://github.com/n0-computer/noq/issues/892).
+  A server rejecting a ClientHello split across two QUIC Initial packets can
+  now send the close immediately. This matters for larger hybrid key shares.
+  The fix runs on the rejecting endpoint, so older peers may still time out.
 - [ ] Track Iroh's post-quantum endpoint identity design and review how to
   migrate saved peer identities when upstream publishes a proposal. [Iroh's
   roadmap](https://www.iroh.computer/blog/iroh-the-nsa-and-pqc)
