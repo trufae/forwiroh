@@ -391,7 +391,9 @@ Iroh still handles discovery and relay fallback.
 For relay diagnostics, `forwiroh serve --relay-only` disables
 direct UDP and requires relay transport.
 
-`forwiroh status` reports each active peer connection's `key_exchange_group`.
+Run `forwiroh status` to see the active `require_hybrid` policy and each peer's
+`path`, negotiated `key_exchange_group`, setup time (`handshake_us`) and
+round-trip estimate (`rtt_us`). Both timings use microseconds.
 Start the daemon with `forwiroh serve --require-hybrid` to require
 `X25519MLKEM768` for pairing and forwarding. See [post-quantum security](docs/pqc.md).
 

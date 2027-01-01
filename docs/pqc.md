@@ -55,6 +55,8 @@ prefers hybrid key exchange by default and offers a ring backend with ML-KEM.
 Forwiroh keeps AWS-LC for both the endpoint and its HTTPS connections. A
 relay's own TLS negotiation is independent of the encrypted peer connection.
 The upgrade leaves Ed25519 identities and existing pairings intact.
+See the [transport benchmark](../scripts/transport-bench/README.md) for a
+reproducible comparison of the two TLS backends and Apple's optional UDP feature.
 
 The negotiated group comes from noq handshake data. Iroh's
 [`key_exchange_group()` helper](https://docs.rs/crate/iroh/1.7.0/source/src/endpoint/connection.rs)
