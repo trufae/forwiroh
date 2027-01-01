@@ -478,7 +478,7 @@ impl Node {
             .iter()
             .map(|(id, t)| json!({"id":id,"tunnel_id":id,"session_id":sessions.get(id),"peer":t.peer,"kind":t.kind,"detail":t.detail}))
             .collect();
-        json!({"id":self.endpoint.id().to_string(),"name":store.state.name,"version":crate::VERSION,"peers":peers,"tunnels":tunnels})
+        json!({"id":self.endpoint.id().to_string(),"name":store.state.name,"version":crate::VERSION,"require_hybrid":self.require_hybrid,"peers":peers,"tunnels":tunnels})
     }
     pub fn invitation(&self) -> Result<Invitation> {
         let invite = Invitation::new(

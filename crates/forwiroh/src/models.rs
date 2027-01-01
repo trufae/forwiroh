@@ -71,6 +71,8 @@ pub struct Status {
     pub id: String,
     pub name: String,
     pub version: String,
+    /// None when reading a snapshot from a core without this setting.
+    pub require_hybrid: Option<bool>,
     #[serde(default)]
     pub peers: Vec<Peer>,
     #[serde(default)]

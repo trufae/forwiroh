@@ -1,10 +1,7 @@
 //! Small C ABI: commands/events are JSON; VPN packets cross the boundary as bytes.
 //! Calls may run concurrently. Shutdown wakes blocked calls; free only after joining
 //! all callers. Never call these blocking functions on the UI thread.
-use crate::{
-    Node,
-    control::{self, CommandError, ErrorCode},
-};
+use crate::control::{self, CommandError, ErrorCode};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 #[cfg(target_os = "android")]
@@ -50,21 +47,24 @@ pub struct Handle {
     core: crate::Forwiroh,
 }
 
-fn open_handle(path: &str, name: &str, key: Option<[u8; 32]>) -> Result<Handle> {
+const REQUIRE_HYBRID: u32 = 1;
+
+fn open_handle(path: &str, name: &str, key: Option<[u8; 32]>, flags: u32) -> Result<Handle> {
+    ensure!(flags & !REQUIRE_HYBRID == 0, "unknown endpoint flags");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let node = runtime.block_on(Node::open(
+    let options = crate::Options {
+        identity: key,
+        ..crate::Options::default().require_hybrid(flags & REQUIRE_HYBRID != 0)
+    };
+    let core = runtime.block_on(crate::Forwiroh::open_with_options(
         Path::new(path),
         name,
-        key,
-        crate::TransportMode::Automatic,
+        options,
     ))?;
-    Ok(Handle {
-        runtime,
-        core: crate::Forwiroh::from_node(node),
-    })
+    Ok(Handle { runtime, core })
 }
 
 unsafe fn opened(result: Result<Handle>, error: *mut *mut c_char) -> *mut Handle {
@@ -95,7 +95,20 @@ pub unsafe extern "C" fn forwiroh_open_desktop(
     name: *const c_char,
     error: *mut *mut c_char,
 ) -> *mut Handle {
-    let result = (|| open_handle(unsafe { text(path)? }, unsafe { text(name)? }, None))();
+    unsafe { forwiroh_open_desktop_with_flags(path, name, 0, error) }
+}
+
+/// Opens a desktop endpoint with optional peer requirements.
+/// # Safety
+/// Same pointer requirements as `forwiroh_open_desktop`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forwiroh_open_desktop_with_flags(
+    path: *const c_char,
+    name: *const c_char,
+    flags: u32,
+    error: *mut *mut c_char,
+) -> *mut Handle {
+    let result = (|| open_handle(unsafe { text(path)? }, unsafe { text(name)? }, None, flags))();
     unsafe { opened(result, error) }
 }
 fn string(value: Value) -> *mut c_char {
@@ -122,13 +135,27 @@ pub unsafe extern "C" fn forwiroh_open(
     key: *const u8,
     error: *mut *mut c_char,
 ) -> *mut Handle {
+    unsafe { forwiroh_open_with_flags(path, name, key, 0, error) }
+}
+
+/// Opens an externally keyed endpoint with optional peer requirements.
+/// # Safety
+/// Same pointer requirements as `forwiroh_open`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forwiroh_open_with_flags(
+    path: *const c_char,
+    name: *const c_char,
+    key: *const u8,
+    flags: u32,
+    error: *mut *mut c_char,
+) -> *mut Handle {
     let result = (|| -> Result<Handle> {
         let path = unsafe { text(path)? };
         let name = unsafe { text(name)? };
         ensure!(!key.is_null(), "Keychain identity required");
         let mut bytes = [0; 32];
         bytes.copy_from_slice(unsafe { std::slice::from_raw_parts(key, 32) });
-        open_handle(path, name, Some(bytes))
+        open_handle(path, name, Some(bytes), flags)
     })();
     unsafe { opened(result, error) }
 }
@@ -298,7 +325,7 @@ pub unsafe extern "C" fn forwiroh_string_free(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::control::Command;
+    use crate::{Node, control::Command};
     use std::sync::Arc;
     use tokio::sync::{Mutex as AsyncMutex, mpsc};
 

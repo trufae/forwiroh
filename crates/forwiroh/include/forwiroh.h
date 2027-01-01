@@ -23,6 +23,12 @@ char *forwiroh_qr_code(const char *text);
  * own that state directory. Mobile open uses an external 32-byte Keychain key. */
 ForwirohHandle *forwiroh_open_desktop(const char *path, const char *name, char **error);
 ForwirohHandle *forwiroh_open(const char *path, const char *name, const uint8_t key[32], char **error);
+/* Flags apply for the handle lifetime. Zero preserves the original open behavior.
+ * Unknown bits fail. Require hybrid X25519MLKEM768 before peer data exchange,
+ * while allowing independent TLS negotiation with relays and lookup services. */
+#define FORWIROH_REQUIRE_HYBRID 1u
+ForwirohHandle *forwiroh_open_desktop_with_flags(const char *path, const char *name, uint32_t flags, char **error);
+ForwirohHandle *forwiroh_open_with_flags(const char *path, const char *name, const uint8_t key[32], uint32_t flags, char **error);
 /* Commands return {"data":...} or {"error":"...","error_code":"..."}.
  * Accept missing/unknown codes from older/newer cores; see docs/control-api.md. */
 char *forwiroh_command(ForwirohHandle *, const char *json);

@@ -47,6 +47,12 @@ The generic `stop` compatibility operation is resolved by the core and accepts
 either legacy ID form. Kind-specific stops still reject mismatches. The CLI and
 Swift generic helper use that v1 operation rather than guessing from a snapshot.
 
+The top-level `status.require_hybrid` boolean reports the active peer policy.
+With the C ABI, pass `FORWIROH_REQUIRE_HYBRID` to
+`forwiroh_open_with_flags` or `forwiroh_open_desktop_with_flags` to require
+X25519MLKEM768. The original functions use flags zero, allowing classical
+fallback. Unknown flags fail at open. Older cores can omit the status field.
+
 Each peer in `status` can include `key_exchange_group`, the TLS group negotiated
 on the active connection shown by `path`. It is null for disconnected peers or
 when the group is unavailable. Cores advertising `peer_timings` also report
