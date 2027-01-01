@@ -172,6 +172,9 @@ pub struct State {
     pub version: u8,
     pub name: String,
     pub peers: BTreeMap<String, Peer>,
+    /// Last bound IPv4 and IPv6 UDP ports. Zero requests an ephemeral port.
+    #[serde(default)]
+    pub(crate) udp_ports: [u16; 2],
 }
 pub struct Store {
     pub state: State,
@@ -259,6 +262,7 @@ impl Store {
                 version: 1,
                 name: name.into(),
                 peers: BTreeMap::new(),
+                udp_ports: [0; 2],
             }
         };
         ensure!(state.version == 1, "unsupported state version");

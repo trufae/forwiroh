@@ -335,7 +335,7 @@ impl Node {
         dns: Option<iroh::dns::DnsResolver>,
     ) -> Result<Arc<Self>> {
         pairing::validate_name(name)?;
-        let store = Store::open(path, name, options.identity)?;
+        let mut store = Store::open(path, name, options.identity)?;
         let cfg = QuicTransportConfig::builder()
             .max_concurrent_bidi_streams(64u32.into())
             .max_concurrent_uni_streams(0u32.into())
@@ -353,25 +353,54 @@ impl Node {
             .datagram_receive_buffer_size(Some(256 * 1024))
             .datagram_send_buffer_size(256 * 1024)
             .build();
-        let mut builder = Endpoint::builder(presets::N0)
-            .crypto_provider(Arc::new(crate::peer_crypto_provider()))
-            .secret_key(store.key.clone())
-            .alpns(vec![wire::ALPN.to_vec()])
-            .transport_config(cfg);
-        if let Some(dns) = dns {
-            builder = builder.dns_resolver(dns);
+        // A paired peer already knows our socket addresses. Reusing the ports lets
+        // Iroh try them immediately alongside discovery and relay paths after restart.
+        let builder = |[v4, v6]: [u16; 2]| -> Result<_> {
+            let mut builder = match options.transport {
+                TransportMode::LocalOnly => Endpoint::builder(presets::Minimal)
+                    .clear_ip_transports()
+                    .bind_addr((std::net::Ipv4Addr::LOCALHOST, v4))?,
+                TransportMode::RelayOnly => Endpoint::builder(presets::N0).clear_ip_transports(),
+                TransportMode::Automatic => {
+                    let mut b = Endpoint::builder(presets::N0);
+                    if v4 != 0 {
+                        b = b.bind_addr((std::net::Ipv4Addr::UNSPECIFIED, v4))?;
+                    }
+                    if v6 != 0 {
+                        b = b.bind_addr((std::net::Ipv6Addr::UNSPECIFIED, v6))?;
+                    }
+                    b
+                }
+            };
+            if let Some(dns) = dns.clone() {
+                builder = builder.dns_resolver(dns);
+            }
+            Ok(builder
+                .crypto_provider(Arc::new(crate::peer_crypto_provider()))
+                .secret_key(store.key.clone())
+                .alpns(vec![wire::ALPN.to_vec()])
+                .transport_config(cfg.clone()))
+        };
+        let ports = store
+            .state
+            .udp_ports
+            .map(|port| if port >= 1024 { port } else { 0 });
+        let endpoint = match builder(ports)?.bind().await {
+            Err(iroh::endpoint::BindError::Sockets { .. })
+                if ports != [0; 2] && options.transport != TransportMode::RelayOnly =>
+            {
+                // A port may have been taken, or IPv6 may no longer be available.
+                builder([0; 2])?.bind().await?
+            }
+            result => result?,
+        };
+        let mut bound = store.state.udp_ports;
+        for addr in endpoint.bound_sockets() {
+            bound[usize::from(addr.is_ipv6())] = addr.port();
         }
-        if options.transport == TransportMode::LocalOnly {
-            builder = builder
-                .relay_mode(iroh::RelayMode::Disabled)
-                .clear_address_lookup()
-                .clear_ip_transports()
-                .bind_addr("127.0.0.1:0")?;
+        if bound != store.state.udp_ports {
+            store.update(|state| state.udp_ports = bound)?;
         }
-        if options.transport == TransportMode::RelayOnly {
-            builder = builder.clear_ip_transports();
-        }
-        let endpoint = builder.bind().await?;
         // Address enumeration happens asynchronously after bind.
         use iroh::Watcher;
         let mut addresses = endpoint.watch_addr().stream();

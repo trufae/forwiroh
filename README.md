@@ -378,7 +378,12 @@ five-minute application-idle cutoff. QUIC has a 20-second keepalive interval and
 to other peers, and shutdown cancels pending dials.
 
 A disconnected TCP stream is never replayed. A new TCP connection may establish
-a new Iroh session. For relay diagnostics, `forwiroh serve --relay-only` disables
+a new Iroh session. Forwiroh remembers the UDP ports assigned to this state
+directory. After a restart, peers on the same LAN can try the address saved
+at pairing immediately if the IP and port are still available. Busy ports
+fall back to new ones. Iroh still handles discovery and relay fallback.
+
+For relay diagnostics, `forwiroh serve --relay-only` disables
 direct UDP and requires relay transport.
 
 `forwiroh status` reports each active peer connection's `key_exchange_group`.

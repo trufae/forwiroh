@@ -263,6 +263,30 @@ async fn pairing_again_requires_approval_and_preserves_permissions() {
 }
 
 #[tokio::test]
+async fn paired_endpoints_reconnect_after_both_restart_without_discovery() {
+    use forwiroh::TransportMode::LocalOnly;
+    let (a, b, home, phone) = nodes().await;
+    let id = pair(&home, &phone).await;
+    let original = home.endpoint.addr();
+    phone.shutdown().await;
+    home.shutdown().await;
+    drop((phone, home));
+
+    let home = Node::open(a.path(), "home", None, LocalOnly).await.unwrap();
+    let phone = Node::open(b.path(), "phone", None, LocalOnly)
+        .await
+        .unwrap();
+    assert_eq!(home.endpoint.addr(), original);
+    timeout(Duration::from_secs(5), phone.services(&id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(phone.snapshot()["peers"][0]["path"], "direct");
+    phone.shutdown().await;
+    home.shutdown().await;
+}
+
+#[tokio::test]
 async fn pairing_again_persists_the_server_address_after_restart() {
     let (home_dir, phone_dir, home, phone) = nodes().await;
     let home_id = pair(&home, &phone).await;
