@@ -32,13 +32,21 @@ Gradle invokes CMake, which builds the locked Rust library for each ABI and link
 the JNI shared library. The Android static archive uses size-focused release
 optimization and completes Rust LTO before the NDK performs the final shared-library
 link. Rust must be on Android Studio's inherited PATH. The
-wrapper pins Gradle 9.9.1 with its distribution SHA-256. Dependencies come from
+wrapper pins Gradle 9.9.4 with its distribution SHA-256. Dependencies come from
 Google Maven, Maven Central and the upstream rustls verifier Maven archive.
 The verifier JVM component version is read from Cargo.lock. JNI installs a
 process-lifetime Application context for Android system DNS and TLS verification
 before the first Rust endpoint is opened. Release signing credentials are not
 part of this repository. The downloadable debug APK uses Android's automatic
 debug signing.
+
+## Peer encryption
+
+Choose **Stop all networking**, select **Require hybrid key exchange**, then
+choose **Start networking**. The service remembers the choice for pairing,
+tunnels and VPN. Peers without X25519MLKEM768 cannot connect in this mode.
+Connected rows show the negotiated group, current path RTT and connection
+setup time in milliseconds.
 
 ## Pair and connect
 

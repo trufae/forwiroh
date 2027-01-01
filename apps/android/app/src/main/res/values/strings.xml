@@ -1,6 +1,13 @@
 <resources>
     <color name="icon_background">#013C42</color>
     <string name="app_name">Forwiroh</string>
+    <string name="require_hybrid">Require hybrid key exchange</string>
+    <string name="hybrid_help">Stop networking to change this setting. When required, peers must support X25519MLKEM768 to pair or forward.</string>
+    <string name="network_idle">Networking stopped or starting…</string>
+    <string name="network_active">Networking active\n%1$s</string>
+    <string name="network_vpn_active">Networking active · VPN active\n%1$s</string>
+    <string name="lan_listen">Listen on all interfaces (exposes this port to your LAN)</string>
+    <string name="waiting_approval">Waiting for approval on the other device…</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#15695E</item>

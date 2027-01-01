@@ -32,11 +32,14 @@ public class CoreTest {
         File path = Files.createTempDirectory(context.getCacheDir().toPath(), "persistent").toFile();
         String id;
         try (RustCore core = new RustCore(context, path.getPath(), first)) {
-            id = ((JSONObject)core.command(json("op", "status"))).getString("id");
+            JSONObject status = (JSONObject)core.command(json("op", "status"));
+            assertFalse(status.getBoolean("require_hybrid"));
+            id = status.getString("id");
             assertFalse(RustCore.version().isEmpty());
             assertEquals(JSONObject.NULL, core.command(json("op", "network_change")));
         }
-        try (RustCore core = new RustCore(context, path.getPath(), second)) {
+        try (RustCore core = new RustCore(context, path.getPath(), second, true)) {
+            assertTrue(((JSONObject)core.command(json("op", "status"))).getBoolean("require_hybrid"));
             assertEquals(id, ((JSONObject)core.command(json("op", "status"))).getString("id"));
         }
         Arrays.fill(first, (byte)0); Arrays.fill(second, (byte)0);
@@ -99,6 +102,10 @@ public class CoreTest {
                 assertArrayEquals(message, received); assertEquals(-1, socket.getInputStream().read());
             }
             echoed.get(10, TimeUnit.SECONDS);
+            JSONObject peer = ((JSONObject)client.command(json("op", "status"))).getJSONArray("peers").getJSONObject(0);
+            assertEquals("X25519MLKEM768", peer.getString("key_exchange_group"));
+            assertTrue(peer.getLong("rtt_us") >= 0);
+            assertTrue(peer.getLong("handshake_us") >= 0);
             client.command(json("op", "forward_stop", "id", tunnel.getString("id")));
             assertEquals(0, ((JSONObject)client.command(json("op", "status"))).getJSONArray("tunnels").length());
             server.command(json("op", "peer_revoke", "peer", clientId));

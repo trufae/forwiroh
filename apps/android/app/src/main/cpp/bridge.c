@@ -42,7 +42,7 @@ static jbyteArray owned(JNIEnv *env, char *value) {
 JNIEXPORT void JNICALL JNI(initializeNative)(JNIEnv *env, jclass klass, jobject context) {
     UNUSED(); forwiroh_android_init(env, context);
 }
-JNIEXPORT jlong JNICALL JNI(openNative)(JNIEnv *env, jclass klass, jbyteArray path, jbyteArray key) {
+JNIEXPORT jlong JNICALL JNI(openNative)(JNIEnv *env, jclass klass, jbyteArray path, jbyteArray key, jboolean require_hybrid) {
     UNUSED();
     if (!key || (*env)->GetArrayLength(env, key) != 32) { fail(env, "Invalid identity"); return 0; }
     char *directory = text(env, path);
@@ -50,7 +50,8 @@ JNIEXPORT jlong JNICALL JNI(openNative)(JNIEnv *env, jclass klass, jbyteArray pa
     uint8_t secret[32];
     (*env)->GetByteArrayRegion(env, key, 0, 32, (jbyte *)secret);
     char *error = NULL;
-    ForwirohHandle *handle = forwiroh_open(directory, "Android", secret, &error);
+    uint32_t flags = require_hybrid ? FORWIROH_REQUIRE_HYBRID : 0;
+    ForwirohHandle *handle = forwiroh_open_with_flags(directory, "Android", secret, flags, &error);
     volatile uint8_t *wipe = secret;
     for (size_t i = 0; i < sizeof(secret); i++) wipe[i] = 0;
     free(directory);

@@ -15,6 +15,8 @@ import java.util.concurrent.*;
 
 /** One endpoint owner for the UI, background socket tunnels and optional VPN. */
 public final class NetworkService extends VpnService {
+    static final String SETTINGS = "network";
+    static final String REQUIRE_HYBRID = "require_hybrid";
     static final String STOP = "org.forwiroh.STOP";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService lifecycle = Executors.newSingleThreadExecutor();
@@ -63,11 +65,12 @@ public final class NetworkService extends VpnService {
         getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(networkChanges, main);
         lifecycle.execute(() -> {
             try {
+                boolean requireHybrid = getSharedPreferences(SETTINGS, MODE_PRIVATE).getBoolean(REQUIRE_HYBRID, false);
                 byte[] key = Identity.load(this);
                 try {
                     for (int attempt = 0; attempt < 6; attempt++) {
                         if (stopping) return;
-                        try { core = new RustCore(this, new File(getNoBackupFilesDir(), "state").getPath(), key); break; }
+                        try { core = new RustCore(this, new File(getNoBackupFilesDir(), "state").getPath(), key, requireHybrid); break; }
                         catch (IllegalStateException e) {
                             // A previous service may still be releasing its endpoint after Stop.
                             if (attempt == 5 || !String.valueOf(e.getMessage()).contains("state is already in use")) throw e;

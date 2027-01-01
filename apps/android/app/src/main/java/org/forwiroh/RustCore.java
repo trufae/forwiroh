@@ -17,8 +17,11 @@ final class RustCore implements AutoCloseable {
         if (!initialized) { initializeNative(context.getApplicationContext()); initialized = true; }
     }
     RustCore(Context context, String path, byte[] key) {
+        this(context, path, key, false);
+    }
+    RustCore(Context context, String path, byte[] key, boolean requireHybrid) {
         initialize(context);
-        handle = openNative(utf8(path), key);
+        handle = openNative(utf8(path), key, requireHybrid);
         if (handle == 0) throw new IllegalStateException("Cannot start networking");
     }
     static byte[] utf8(String text) { return text.getBytes(StandardCharsets.UTF_8); }
@@ -78,7 +81,7 @@ final class RustCore implements AutoCloseable {
         if (interrupted) Thread.currentThread().interrupt();
     }
     private static native void initializeNative(Context context);
-    private static native long openNative(byte[] path, byte[] key);
+    private static native long openNative(byte[] path, byte[] key, boolean requireHybrid);
     private static native byte[] commandNative(long handle, byte[] json);
     private static native byte[] eventNative(long handle);
     private static native byte[] versionNative();

@@ -24,6 +24,7 @@ public final class MainActivity extends Activity {
     private boolean bound, refreshing;
     private LinearLayout peers, tunnels, pending;
     private TextView state, failure;
+    private CheckBox requireHybrid;
     private String vpnPeer, vpnRoutes;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final Runnable poll = new Runnable() {
@@ -56,6 +57,14 @@ public final class MainActivity extends Activity {
                     if (bound) { unbindService(connection); bound = false; }
                     service = null; stopService(new Intent(this, NetworkService.class)); refresh();
                 }).show());
+        SharedPreferences settings = getSharedPreferences(NetworkService.SETTINGS, MODE_PRIVATE);
+        requireHybrid = new CheckBox(this);
+        requireHybrid.setText(R.string.require_hybrid);
+        requireHybrid.setChecked(settings.getBoolean(NetworkService.REQUIRE_HYBRID, false));
+        requireHybrid.setOnClickListener(v -> settings.edit()
+                .putBoolean(NetworkService.REQUIRE_HYBRID, requireHybrid.isChecked()).apply());
+        root.addView(requireHybrid);
+        text(root, getString(R.string.hybrid_help));
         title(root, "Pair devices");
         button(root, "Scan invitation QR", () -> new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
                 .setPrompt("Scan a Forwiroh invitation").setBeepEnabled(false).setOrientationLocked(false).initiateScan());
@@ -82,6 +91,7 @@ public final class MainActivity extends Activity {
             unbindService(connection); bound = false; service = null; refreshing = false;
         }
         if (bound) return;
+        requireHybrid.setEnabled(false);
         Intent intent = new Intent(this, NetworkService.class);
         try { startForegroundService(intent); bound = bindService(intent, connection, 0); }
         catch (RuntimeException e) { error(e.getMessage()); }
@@ -110,19 +120,27 @@ public final class MainActivity extends Activity {
     private void run(JSONObject command) { request(command, data -> refresh()); }
     private void error(String message) { failure.setText(message == null ? "Unknown error" : message); }
     private void refresh() {
+        requireHybrid.setEnabled(!bound || (service != null && service.stopped()));
         String serviceError = service == null ? null : service.takeError();
         if (serviceError != null) error(serviceError);
-        if (service == null || !service.ready()) { state.setText("Networking stopped or starting…"); peers.removeAllViews(); tunnels.removeAllViews(); pending.removeAllViews(); return; }
+        if (service == null || !service.ready()) {
+            refreshing = false;
+            state.setText(R.string.network_idle);
+            peers.removeAllViews(); tunnels.removeAllViews(); pending.removeAllViews();
+            return;
+        }
         if (refreshing) return;
         refreshing = true;
         NetworkService source = service;
         source.request(json("op", "status"), (data, message) -> {
+            if (isDestroyed() || service != source || source.stopped()) return;
             refreshing = false;
-            if (isDestroyed() || service != source) return;
             if (message != null) { error(message); return; }
             try {
                 JSONObject status = (JSONObject)data;
-                state.setText("Networking active" + (source.vpnId() == null ? "" : " · VPN active") + "\n" + status.getString("id"));
+                requireHybrid.setChecked(status.getBoolean("require_hybrid"));
+                state.setText(getString(source.vpnId() == null ? R.string.network_active : R.string.network_vpn_active,
+                        status.getString("id")));
                 peers.removeAllViews();
                 JSONArray list = status.getJSONArray("peers");
                 if (list.length() == 0) text(peers, "No paired devices yet. Scan your server’s invitation to begin.");
@@ -152,9 +170,17 @@ public final class MainActivity extends Activity {
             } catch (Exception e) { error(e.getMessage()); }
         });
     }
+    private static String timing(JSONObject peer, String field, String label) {
+        if (peer.isNull(field)) return "";
+        return String.format(java.util.Locale.getDefault(), " · %s %.2f ms", label, peer.optLong(field) / 1000.0);
+    }
     private void peerRow(JSONObject peer) throws Exception {
         String id = peer.getString("id");
         text(peers, peer.getString("name") + " · " + (peer.optBoolean("connected") ? peer.optString("path", "Connected") : "Disconnected"));
+        if (peer.optBoolean("connected")) {
+            String group = peer.isNull("key_exchange_group") ? "Unknown" : peer.optString("key_exchange_group");
+            text(peers, "Key exchange: " + group + timing(peer, "rtt_us", "RTT") + timing(peer, "handshake_us", "Setup"));
+        }
         button(peers, "Manage " + peer.getString("name"), () -> new AlertDialog.Builder(this)
                 .setTitle(peer.optString("name")).setItems(new String[]{"TCP forward", "Reverse forward", "SOCKS5", "VPN", "Connect / services", "Rename", "Edit inbound policy", "Disconnect", "Revoke trust"}, (d, which) -> {
                     switch (which) {
@@ -182,7 +208,7 @@ public final class MainActivity extends Activity {
         port.setInputType(InputType.TYPE_CLASS_NUMBER); form.addView(port);
         EditText destination = field(kind == 1 ? "Local numeric IP:port" : "Peer service name or IP:port", "127.0.0.1:22");
         if (kind != 2) form.addView(destination);
-        CheckBox lan = new CheckBox(this); lan.setText("Listen on all interfaces (exposes this port to your LAN)");
+        CheckBox lan = new CheckBox(this); lan.setText(R.string.lan_listen);
         if (kind == 0) form.addView(lan);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(kind == 0 ? "TCP forward" : kind == 1 ? "Reverse forward" : "SOCKS5")
                 .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Start", null).create();
@@ -219,7 +245,7 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Pair with " + invitation.getString("name") + "?")
                     .setMessage("New peers need explicit grants to access your services. Confirm this request on the other device.")
                     .setNegativeButton("Cancel", null).setPositiveButton("Pair", (d,w) -> {
-                        state.setText("Waiting for approval on the other device…");
+                        state.setText(R.string.waiting_approval);
                         run(json("op", "pair", "uri", uri, "device", "Android"));
                     }).show();
         } catch (Exception e) { error(e.getMessage()); }
