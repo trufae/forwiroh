@@ -975,7 +975,10 @@ async fn disconnect_reports_reason_and_a_new_request_can_reconnect() {
     })
     .await
     .unwrap();
-    assert!(phone.snapshot()["peers"][0]["key_exchange_group"].is_null());
+    let status = phone.snapshot();
+    for field in ["path", "key_exchange_group", "handshake_us", "rtt_us"] {
+        assert_eq!(status["peers"][0].get(field), Some(&Value::Null));
+    }
     phone.services(&home_id).await.unwrap();
     assert_eq!(phone.snapshot()["peers"][0]["connected"], true);
     phone.shutdown().await;

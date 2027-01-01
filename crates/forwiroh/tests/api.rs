@@ -170,6 +170,8 @@ async fn typed_tunnel_and_vpn_ids_address_distinct_resources() {
         let status = core.status().await.unwrap();
         let peer = &status.peers[0];
         assert_eq!(peer.path.as_deref(), Some("direct"));
+        assert!(peer.handshake_us.is_some());
+        assert!(peer.rtt_us.is_some());
         assert_eq!(peer.key_exchange_group.as_deref(), Some("X25519MLKEM768"));
     }
     let status = client.command(json!({"op":"status"})).await.unwrap();

@@ -154,6 +154,7 @@ pub(crate) fn api_info(packet_io: bool) -> crate::ApiInfo {
             "packet_errors".into(),
             "explicit_resource_ids".into(),
             "policy_patch".into(),
+            "peer_timings".into(),
         ],
     }
 }

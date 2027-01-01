@@ -43,6 +43,8 @@ async fn public_relay_pairs_and_forwards_without_udp() {
         for node in [&home, &phone] {
             let status = node.snapshot();
             assert_eq!(status["peers"][0]["path"], "relay");
+            assert!(status["peers"][0]["rtt_us"].is_u64());
+            assert!(status["peers"][0]["handshake_us"].is_u64());
             assert_eq!(status["peers"][0]["key_exchange_group"], "X25519MLKEM768");
         }
         home.revoke(&phone.endpoint.id().to_string()).unwrap();

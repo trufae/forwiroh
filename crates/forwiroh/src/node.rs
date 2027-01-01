@@ -268,6 +268,12 @@ pub enum TransportMode {
     LocalOnly,
     RelayOnly,
 }
+struct ActiveConnection {
+    conn: Connection,
+    handshake_us: u64,
+    key_exchange_group: Option<String>,
+}
+
 pub struct Node {
     pub endpoint: Endpoint,
     require_hybrid: bool,
@@ -275,7 +281,7 @@ pub struct Node {
     invitations: Mutex<HashMap<String, Invitation>>,
     pairing: Mutex<Option<CancellationToken>>,
     pairing_approvals: Mutex<PairingApprovals>,
-    connections: Mutex<HashMap<String, Vec<Connection>>>,
+    connections: Mutex<HashMap<String, Vec<ActiveConnection>>>,
     dialing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) tunnels: Mutex<HashMap<String, Tunnel>>,
     reverse: Mutex<HashMap<String, ReverseTarget>>,
@@ -456,10 +462,13 @@ impl Node {
         let store = self.store.lock().unwrap();
         let connections = self.connections.lock().unwrap();
         let peers: Vec<Value> = store.state.peers.iter().map(|(id, p)| {
-            let active = connections.get(id).and_then(|v| v.iter().rev().find(|c| c.close_reason().is_none()));
+            let active = connections.get(id).and_then(|v| v.iter().rev().find(|c| c.conn.close_reason().is_none()));
+            let path = active.and_then(|c| selected_path(&c.conn));
             json!({"id":id,"name":p.name,"device":p.device,"policy":p.policy,"connected":active.is_some(),
-                "path":active.map(connection_path),
-                "key_exchange_group":active.and_then(peer_key_exchange_group).map(|group| format!("{group:?}")),
+                "path":path.map(|(kind, _)| kind),
+                "rtt_us":path.map(|(_, rtt)| rtt.as_micros()),
+                "handshake_us":active.map(|c| c.handshake_us),
+                "key_exchange_group":active.and_then(|c| c.key_exchange_group.as_deref()),
                 "policy_revision":crate::store::policy_revision(&p.policy).ok()})
         }).collect();
         let tunnels: Vec<Value> = self
@@ -678,8 +687,8 @@ impl Node {
     }
     pub fn disconnect(&self, id: &str) {
         if let Some(conns) = self.connections.lock().unwrap().remove(id) {
-            for conn in conns {
-                conn.close(0u32.into(), b"disconnected");
+            for active in conns {
+                active.conn.close(0u32.into(), b"disconnected");
             }
         }
         for t in self
@@ -718,7 +727,8 @@ impl Node {
                     };
                     let n = self.clone();
                     self.tasks.spawn(async move {
-                        let deadline = Instant::now() + PRE_AUTH_TIMEOUT;
+                        let started = Instant::now();
+                        let deadline = started + PRE_AUTH_TIMEOUT;
                         let result = tokio::select! {
                             _ = n.cancel.cancelled() => return,
                             result = timeout_at(deadline, incoming) => result
@@ -733,7 +743,7 @@ impl Node {
                                 return;
                             }
                         };
-                        if let Err(error) = n.clone().incoming(connection.clone(), deadline).await {
+                        if let Err(error) = n.clone().incoming(connection.clone(), deadline, started.elapsed()).await {
                             connection.close(1u32.into(), b"request rejected");
                             let stage = error.downcast_ref::<Rejection>().map_or("stream_setup", |e| e.stage("pairing"));
                             n.emit(json!({"event":"connection_error","peer":connection.remote_id().to_string(),"stage":stage,"error":format!("{error:#}")}));
@@ -752,7 +762,12 @@ impl Node {
         Ok(conn)
     }
 
-    async fn incoming(self: Arc<Self>, conn: Connection, deadline: Instant) -> Result<()> {
+    async fn incoming(
+        self: Arc<Self>,
+        conn: Connection,
+        deadline: Instant,
+        handshake: Duration,
+    ) -> Result<()> {
         let peer = conn.remote_id().to_string();
         if !self.store.lock().unwrap().state.peers.contains_key(&peer) {
             self.accept_pair(&conn, deadline).await?;
@@ -765,7 +780,7 @@ impl Node {
             self.emit(json!({"event":"connection_error","peer":peer,"stage":"connection_limit","error":"connection limit reached"}));
             return Ok(());
         };
-        self.register(&conn)?;
+        self.register(&conn, handshake)?;
         self.connection_loop(conn).await
     }
     async fn accept_pair(&self, conn: &Connection, deadline: Instant) -> Result<()> {
@@ -1009,9 +1024,13 @@ impl Node {
             .unwrap()
             .get(id)
             .and_then(|list| {
-                list.iter().rev().find(|connection| {
-                    Some(connection.stable_id()) != excluding && connection.close_reason().is_none()
-                })
+                list.iter()
+                    .rev()
+                    .map(|active| &active.conn)
+                    .find(|connection| {
+                        Some(connection.stable_id()) != excluding
+                            && connection.close_reason().is_none()
+                    })
             })
             .cloned()
     }
@@ -1052,6 +1071,7 @@ impl Node {
             .try_acquire_owned()
             .context("connection limit reached")?;
         self.emit(json!({"event":"connecting","peer":id}));
+        let started = Instant::now();
         let result = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => Err(anyhow::anyhow!("stopping")),
@@ -1069,12 +1089,13 @@ impl Node {
                 return Err(error);
             }
         };
+        let handshake = started.elapsed();
         // Policy may have been revoked while dialing.
         if self.peer(&id).is_err() {
             conn.close(0u32.into(), b"revoked");
             bail!("peer revoked");
         }
-        self.register(&conn)?;
+        self.register(&conn, handshake)?;
         let n = self.clone();
         let c = conn.clone();
         self.tasks.spawn(async move {
@@ -1083,21 +1104,22 @@ impl Node {
         });
         Ok((conn, false))
     }
-    fn register(&self, conn: &Connection) -> Result<()> {
+    fn register(&self, conn: &Connection, handshake: Duration) -> Result<()> {
+        let peer = conn.remote_id().to_string();
+        let handshake_us = handshake.as_micros() as u64;
+        let key_exchange_group = peer_key_exchange_group(conn).map(|group| format!("{group:?}"));
         let store = self.store.lock().unwrap();
-        ensure!(
-            store
-                .state
-                .peers
-                .contains_key(&conn.remote_id().to_string()),
-            "peer revoked"
-        );
+        ensure!(store.state.peers.contains_key(&peer), "peer revoked");
         let mut conns = self.connections.lock().unwrap();
-        let list = conns.entry(conn.remote_id().to_string()).or_default();
-        list.retain(|c| c.close_reason().is_none());
+        let list = conns.entry(peer.clone()).or_default();
+        list.retain(|c| c.conn.close_reason().is_none());
         ensure!(list.len() < 2, "peer connection limit reached");
-        list.push(conn.clone());
-        self.emit(json!({"event":"connected","peer":conn.remote_id().to_string()}));
+        list.push(ActiveConnection {
+            conn: conn.clone(),
+            handshake_us,
+            key_exchange_group,
+        });
+        self.emit(json!({"event":"connected","peer":peer,"handshake_us":handshake_us}));
         Ok(())
     }
     async fn connection_loop(self: Arc<Self>, conn: Connection) -> Result<()> {
@@ -1108,7 +1130,12 @@ impl Node {
                 _ = self.cancel.cancelled() => break Ok(()),
                 _ = conn.closed() => break Ok(()),
                 Some(_) = streams.join_next(), if !streams.is_empty() => {},
-                path = paths.next() => { if path.is_some() { self.check_vpn_paths(&conn); self.emit(json!({"event":"path","peer":conn.remote_id().to_string(),"path":connection_path(&conn)})); } },
+                Some(_) = paths.next() => {
+                    self.check_vpn_paths(&conn);
+                    if let Some((path, rtt)) = selected_path(&conn) {
+                        self.emit(json!({"event":"path","peer":conn.remote_id().to_string(),"path":path,"rtt_us":rtt.as_micros()}));
+                    }
+                },
                 datagram = conn.read_datagram() => { match datagram { Ok(p) => self.receive_packet(&conn, p), Err(_) => break Ok(()) } },
                 stream = conn.accept_bi() => {
                     let (send, recv) = match stream { Ok(s) => s, Err(e) => break Err(e.into()) };
@@ -1130,7 +1157,7 @@ impl Node {
         let connected = {
             let mut connections = self.connections.lock().unwrap();
             let connected = connections.get_mut(&peer).is_some_and(|list| {
-                list.retain(|connection| connection.close_reason().is_none());
+                list.retain(|connection| connection.conn.close_reason().is_none());
                 !list.is_empty()
             });
             if !connected {
@@ -1290,7 +1317,9 @@ impl Node {
                 // A fallback can be older than the stalled connection. Prefer the
                 // one that answered so the next stream avoids another timeout.
                 if let Some(list) = self.connections.lock().unwrap().get_mut(&id)
-                    && let Some(index) = list.iter().position(|c| c.stable_id() == conn.stable_id())
+                    && let Some(index) = list
+                        .iter()
+                        .position(|c| c.conn.stable_id() == conn.stable_id())
                 {
                     let last = list.len() - 1;
                     list.swap(index, last);
@@ -1544,12 +1573,17 @@ fn peer_key_exchange_group(conn: &Connection) -> Option<NamedGroup> {
         .negotiated_key_exchange_group
 }
 
-fn connection_path(conn: &Connection) -> &'static str {
-    if conn.paths().iter().any(|p| p.is_selected() && p.is_ip()) {
+fn selected_path(conn: &Connection) -> Option<(&'static str, Duration)> {
+    let paths = conn.paths();
+    let path = paths.iter().find(|p| p.is_selected())?;
+    let kind = if path.is_ip() {
         "direct"
-    } else {
+    } else if path.is_relay() {
         "relay"
-    }
+    } else {
+        return None;
+    };
+    Some((kind, path.rtt()))
 }
 
 #[cfg(test)]

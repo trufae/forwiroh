@@ -49,7 +49,13 @@ Swift generic helper use that v1 operation rather than guessing from a snapshot.
 
 Each peer in `status` can include `key_exchange_group`, the TLS group negotiated
 on the active connection shown by `path`. It is null for disconnected peers or
-when the group is unavailable. Older cores can omit the field.
+when the group is unavailable. Cores advertising `peer_timings` also report
+`handshake_us` and `rtt_us` in microseconds. The former measures the local
+connect or accept call, including outbound address lookup and excluding
+the dial queue and user approval. It stays fixed until reconnection. The
+latter is the smoothed RTT estimate for the selected QUIC path. A path
+transition can leave both `path` and `rtt_us` null. Disconnected peers have
+null timings. Older cores can omit these fields.
 
 ## Error responses
 

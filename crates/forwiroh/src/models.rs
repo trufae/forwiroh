@@ -48,6 +48,10 @@ pub struct Peer {
     pub device: String,
     pub connected: bool,
     pub path: Option<String>,
+    /// Local time spent establishing this connection, including outbound address resolution.
+    pub handshake_us: Option<u64>,
+    /// Current smoothed round-trip estimate for the selected path.
+    pub rtt_us: Option<u64>,
     pub key_exchange_group: Option<String>,
     pub policy: PeerPolicy,
     pub policy_revision: Option<String>,
