@@ -708,6 +708,11 @@ impl Node {
         self.endpoint.close().await;
         self.tasks.close();
         self.tasks.wait().await;
+        if let Err(error) = self.store.lock().unwrap().flush_lan_ports() {
+            self.emit(
+                json!({"event":"state_error","error":format!("cannot save LAN ports: {error}")}),
+            );
+        }
     }
     async fn accept_loop(self: Arc<Self>) {
         loop {
@@ -1130,10 +1135,14 @@ impl Node {
                 _ = self.cancel.cancelled() => break Ok(()),
                 _ = conn.closed() => break Ok(()),
                 Some(_) = streams.join_next(), if !streams.is_empty() => {},
-                Some(_) = paths.next() => {
+                Some(paths) = paths.next() => {
                     self.check_vpn_paths(&conn);
-                    if let Some((path, rtt)) = selected_path(&conn) {
-                        self.emit(json!({"event":"path","peer":conn.remote_id().to_string(),"path":path,"rtt_us":rtt.as_micros()}));
+                    if let Some(path) = paths.iter().find(|p| p.is_selected()) {
+                        let peer = conn.remote_id().to_string();
+                        if let iroh::TransportAddr::Ip(addr) = path.remote_addr() {
+                            self.store.lock().unwrap().remember_lan_port(&peer, *addr);
+                        }
+                        self.emit(json!({"event":"path","peer":peer,"path":path_kind(&path),"rtt_us":path.rtt().as_micros()}));
                     }
                 },
                 datagram = conn.read_datagram() => { match datagram { Ok(p) => self.receive_packet(&conn, p), Err(_) => break Ok(()) } },
@@ -1595,14 +1604,17 @@ fn peer_key_exchange_group(conn: &Connection) -> Option<NamedGroup> {
 fn selected_path(conn: &Connection) -> Option<(&'static str, Duration)> {
     let paths = conn.paths();
     let path = paths.iter().find(|p| p.is_selected())?;
-    let kind = if path.is_ip() {
-        "direct"
+    Some((path_kind(&path)?, path.rtt()))
+}
+
+fn path_kind(path: &iroh::endpoint::Path<'_>) -> Option<&'static str> {
+    if path.is_ip() {
+        Some("direct")
     } else if path.is_relay() {
-        "relay"
+        Some("relay")
     } else {
-        return None;
-    };
-    Some((kind, path.rtt()))
+        None
+    }
 }
 
 #[cfg(test)]

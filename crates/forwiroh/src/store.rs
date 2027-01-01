@@ -181,6 +181,7 @@ pub struct Store {
     pub key: SecretKey,
     path: PathBuf,
     _lock: File,
+    learned_ports: bool,
 }
 fn restricted(path: &Path) -> Result<OpenOptions> {
     let mut opts = OpenOptions::new();
@@ -275,6 +276,7 @@ impl Store {
             key,
             path: path.into(),
             _lock: lock,
+            learned_ports: false,
         };
         store.save()?;
         Ok(store)
@@ -286,6 +288,41 @@ impl Store {
         );
         Ok(())
     }
+    /// Only repair a port for a known LAN address on an authenticated path.
+    /// Never accumulate candidates or replace discovery and relay information.
+    pub(crate) fn remember_lan_port(&mut self, peer: &str, addr: std::net::SocketAddr) {
+        use iroh::TransportAddr::Ip;
+        use std::net::IpAddr;
+        let local = match addr.ip() {
+            IpAddr::V4(ip) => ip.is_private() || ip.is_loopback(),
+            IpAddr::V6(ip) => ip.is_unique_local() || ip.is_loopback(),
+        };
+        if !local || addr.port() < 1024 {
+            return;
+        }
+        let Some(peer) = self.state.peers.get_mut(peer) else {
+            return;
+        };
+        let addrs = &mut peer.addr.addrs;
+        if addrs.contains(&Ip(addr)) {
+            return;
+        }
+        let previous = addrs.len();
+        addrs.retain(|a| !matches!(a, Ip(old) if old.ip() == addr.ip()));
+        if addrs.len() != previous {
+            addrs.insert(Ip(addr));
+            self.learned_ports = true;
+        }
+    }
+
+    /// Coalesce address changes without fsync on the QUIC processing path.
+    pub(crate) fn flush_lan_ports(&self) -> Result<()> {
+        if self.learned_ports {
+            self.save()?;
+        }
+        Ok(())
+    }
+
     pub fn save(&self) -> Result<()> {
         atomic_write(
             &self.path.join("peers.json"),

@@ -384,7 +384,9 @@ A disconnected TCP stream is never replayed. A new TCP connection may establish
 a new Iroh session. Forwiroh remembers the UDP ports assigned to this state
 directory. After a restart, peers on the same LAN can try the address saved
 at pairing immediately if the IP and port are still available. Busy ports
-fall back to new ones. Iroh still handles discovery and relay fallback.
+fall back to new ones. When an authenticated direct connection uses a new
+port on a known private IP, Forwiroh remembers that port for future dials.
+Iroh still handles discovery and relay fallback.
 
 For relay diagnostics, `forwiroh serve --relay-only` disables
 direct UDP and requires relay transport.

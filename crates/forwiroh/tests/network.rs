@@ -287,6 +287,51 @@ async fn paired_endpoints_reconnect_after_both_restart_without_discovery() {
 }
 
 #[tokio::test]
+async fn authenticated_inbound_path_repairs_a_stale_port_without_pairing_again() {
+    use forwiroh::{TransportMode::LocalOnly, store::Store};
+    let (_a, b, home, phone) = nodes().await;
+    let home_id = pair(&home, &phone).await;
+    let phone_id = phone.endpoint.id().to_string();
+    phone.shutdown().await;
+    drop(phone);
+
+    // Simulate an old pairing record after the server's UDP port changed.
+    let stale = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut store = Store::open(b.path(), "phone", None).unwrap();
+    store
+        .update(|state| {
+            let peer = state.peers.get_mut(&home_id).unwrap();
+            peer.addr = iroh::EndpointAddr::new(home.endpoint.id())
+                .with_ip_addr(stale.local_addr().unwrap());
+        })
+        .unwrap();
+    drop(store);
+
+    let phone = Node::open(b.path(), "phone", None, LocalOnly)
+        .await
+        .unwrap();
+    let mut events = phone.subscribe();
+    home.services(&phone_id).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        while events.recv().await.unwrap()["event"] != "path" {}
+    })
+    .await
+    .unwrap();
+    phone.shutdown().await;
+    drop(phone);
+
+    let phone = Node::open(b.path(), "phone", None, LocalOnly)
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), phone.services(&home_id))
+        .await
+        .unwrap()
+        .unwrap();
+    phone.shutdown().await;
+    home.shutdown().await;
+}
+
+#[tokio::test]
 async fn pairing_again_persists_the_server_address_after_restart() {
     let (home_dir, phone_dir, home, phone) = nodes().await;
     let home_id = pair(&home, &phone).await;
