@@ -5,6 +5,11 @@ the Swift API and precompiled Rust libraries: consuming it does not run Cargo,
 generate bindings, start a daemon, or require a bridging header. Swift 6.2 or newer
 is required (pmai's Android toolchain is already newer).
 
+Pass `requireHybrid: true` to `Forwiroh.open` to require hybrid peer key
+exchange. `Status.requireHybrid` reports the active setting. Connected peers
+expose `keyExchangeGroup`, `handshakeMicroseconds` and `rttMicroseconds`.
+These fields are optional for older snapshots and disconnected peers.
+
 ## Use from pmai
 
 Download `Forwiroh-<version>-swiftpm.zip` from
