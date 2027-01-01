@@ -81,8 +81,10 @@ async void smoke () throws Error {
         var line = yield received.read_line_async ();
         assert (line == "GTK async bridge roundtrip");
         yield socket.close_async ();
+        // Let the main loop dispatch cancellation of the pending accept before closing its socket.
+        service.stop ();
         cmd = make_command ("forward_stop"); cmd.get_object ().set_string_member ("id", tunnel_id); yield phone.request (cmd);
-        service.stop (); service.close ();
+        service.close ();
         cmd = make_command ("peer_revoke"); cmd.get_object ().set_string_member ("peer", phone_id); yield home.request (cmd);
         cmd = make_command ("peer_revoke"); cmd.get_object ().set_string_member ("peer", home_id); yield phone.request (cmd);
         invitation = yield home.request (make_command ("invite_create"));
