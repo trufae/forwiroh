@@ -171,7 +171,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_tag && needs.validate.outputs.tag_commit || '' }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: libraries-*
           merge-multiple: true
@@ -187,11 +187,11 @@ jobs:
           fi
           if [ -n "$RELEASE_BASE_URL" ]; then args+=(--release-base-url "$RELEASE_BASE_URL"); fi
           python3 scripts/package-swift.py "${args[@]}"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Forwiroh-CLI
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Forwiroh-Android
           path: dist
@@ -216,7 +216,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Forwiroh-SwiftPM
           path: dist
