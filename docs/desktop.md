@@ -14,6 +14,11 @@ for an iPhone VPN without root after the peer receives a VPN grant.
 
 ## macOS / SwiftUI
 
+In **Version & crypto**, select **Require hybrid key exchange on next launch**
+and restart the app. The active policy is shown separately. Select a connected
+peer to see its negotiated group, path RTT and connection setup time. Use
+**Connect / refresh** to update the measurement.
+
 Requires Xcode command-line tools with Swift 6, macOS 14 or newer, and stable Rust
 (minimum 1.95). The app uses Swift 6 language mode. Build from the repository root:
 

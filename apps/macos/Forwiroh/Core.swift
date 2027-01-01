@@ -8,6 +8,7 @@ struct CoreError: LocalizedError {
 /// Registers every caller before accessing the pointer; shutdown joins them all.
 final class DesktopCore: @unchecked Sendable {
     static let version = String(cString: forwiroh_version()!)
+    static let hybridSetting = "requireHybrid"
     static var statePath: String {
         ProcessInfo.processInfo.environment["FORWIROH_STATE"] ??
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -24,9 +25,10 @@ final class DesktopCore: @unchecked Sendable {
     private var closing = false
 
     init(path: String = DesktopCore.statePath, name: String = "Mac") throws {
+        let flags: UInt32 = UserDefaults.standard.bool(forKey: Self.hybridSetting) ? FORWIROH_REQUIRE_HYBRID : 0
         var error: UnsafeMutablePointer<CChar>?
         let pointer = path.withCString { path in
-            name.withCString { forwiroh_open_desktop(path, $0, &error) }
+            name.withCString { forwiroh_open_desktop_with_flags(path, $0, flags, &error) }
         }
         guard let pointer else {
             defer { forwiroh_string_free(error) }

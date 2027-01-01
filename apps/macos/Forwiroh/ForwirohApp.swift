@@ -230,6 +230,11 @@ struct PeerDetailView: View {
             Section("Connection") {
                 LabeledContent("Device", value: peer.device)
                 LabeledContent("Status", value: connectionBusy ? "Connecting…" : peer.connected ? "Connected · \(peer.path ?? "Iroh")" : "Disconnected")
+                if peer.connected {
+                    LabeledContent("Key exchange", value: peer.keyExchangeGroup ?? "Unknown")
+                    if let rtt = peer.rtt { LabeledContent("Round trip", value: rtt) }
+                    if let handshake = peer.handshake { LabeledContent("Connection setup", value: handshake) }
+                }
                 Text(peer.id).font(.caption.monospaced()).textSelection(.enabled)
                 HStack {
                     Button(connectionBusy ? "Connecting…" : "Connect / refresh") { Task { await connect() } }
@@ -354,6 +359,7 @@ struct TunnelForm: View {
 
 struct AboutView: View {
     @EnvironmentObject private var model: Model
+    @AppStorage(DesktopCore.hybridSetting) private var requireHybrid = false
     private let crypto = DesktopCore.cryptoInfo
     var body: some View {
         Form {
@@ -362,6 +368,15 @@ struct AboutView: View {
                 LabeledContent("Rust core", value: DesktopCore.version)
                 LabeledContent("Transport", value: "Iroh / QUIC / TLS 1.3")
                 Text(model.identity).font(.caption.monospaced()).textSelection(.enabled)
+            }
+            Section("Peer security") {
+                Toggle("Require hybrid key exchange on next launch", isOn: $requireHybrid)
+                if model.ready {
+                    LabeledContent("Active policy", value: model.requireHybrid ? "X25519MLKEM768 required" : "Classical fallback allowed")
+                }
+                if model.ready && requireHybrid != model.requireHybrid {
+                    Text("Quit and reopen Forwiroh to apply this change.").foregroundStyle(.secondary)
+                }
             }
             Section("Crypto capabilities") {
                 LabeledContent("Identity", value: "Ed25519 · 256-bit public key")

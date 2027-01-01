@@ -6,6 +6,9 @@ struct Peer: Identifiable {
     let device: String
     let connected: Bool
     let path: String?
+    let keyExchangeGroup: String?
+    let rtt: String?
+    let handshake: String?
     let policy: [String: Any]
     init?(_ value: [String: Any]) {
         guard let id = value["id"] as? String, let name = value["name"] as? String else { return nil }
@@ -13,6 +16,13 @@ struct Peer: Identifiable {
         device = value["device"] as? String ?? "Device"
         connected = value["connected"] as? Bool ?? false
         path = value["path"] as? String
+        keyExchangeGroup = value["key_exchange_group"] as? String
+        func milliseconds(_ key: String) -> String? {
+            guard let us = value[key] as? Double else { return nil }
+            return String(format: "%.2f ms", us / 1000)
+        }
+        rtt = milliseconds("rtt_us")
+        handshake = milliseconds("handshake_us")
         policy = value["policy"] as? [String: Any] ?? [:]
     }
 }
@@ -37,6 +47,7 @@ struct Invitation {
 @MainActor
 final class Model: ObservableObject {
     @Published var peers: [Peer] = []
+    @Published private(set) var requireHybrid = false
     @Published var tunnels: [Tunnel] = []
     @Published var pending: [PairRequest] = []
     @Published var ready = false
@@ -95,6 +106,7 @@ final class Model: ObservableObject {
             refreshAgain = false
             do {
                 let status = try await request(["op": "status"])
+                requireHybrid = status["require_hybrid"] as? Bool ?? false
                 identity = status["id"] as? String ?? ""
                 peers = (status["peers"] as? [[String: Any]] ?? []).compactMap(Peer.init)
                 tunnels = (status["tunnels"] as? [[String: Any]] ?? []).compactMap {
