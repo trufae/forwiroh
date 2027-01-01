@@ -375,7 +375,10 @@ forwiroh --version
 Quiet TCP streams stay open while their QUIC connection is healthy; there is no
 five-minute application-idle cutoff. QUIC has a 20-second keepalive interval and a
 60-second transport idle timeout. A stalled peer dial does not block connections
-to other peers, and shutdown cancels pending dials.
+to other peers, and shutdown cancels pending dials. When **Connect** checks
+services on a cached direct connection, a missing reply after two seconds
+triggers a retry on another connection. Existing tunnels stay open. Fresh
+connections and TCP setup keep their normal 15-second budgets.
 
 A disconnected TCP stream is never replayed. A new TCP connection may establish
 a new Iroh session. Forwiroh remembers the UDP ports assigned to this state

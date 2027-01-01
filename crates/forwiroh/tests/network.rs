@@ -1176,7 +1176,8 @@ async fn stalled_cached_connection_is_bypassed_without_closing_existing_streams(
                 let _first_stalled = services_stream(&original).await;
                 let _second_stalled = services_stream(&original).await;
                 tokio::time::pause();
-                tokio::time::advance(wire::SETUP_TIMEOUT).await;
+                // Only the cached direct service probe should expire this early.
+                tokio::time::advance(Duration::from_secs(3)).await;
                 tokio::time::resume();
 
                 let replacement = remote.accept().await.unwrap().await.unwrap();
@@ -1208,7 +1209,8 @@ async fn stalled_cached_connection_is_bypassed_without_closing_existing_streams(
             async {
                 let _stalled = services_stream(&replacement).await;
                 tokio::time::pause();
-                tokio::time::advance(wire::SETUP_TIMEOUT).await;
+                // Only the cached direct service probe should expire this early.
+                tokio::time::advance(Duration::from_secs(3)).await;
                 tokio::time::resume();
                 reply(services_stream(&original).await, "original").await;
             },

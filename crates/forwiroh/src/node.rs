@@ -1260,8 +1260,12 @@ impl Node {
         }
         result
     }
-    async fn request(conn: &Connection, req: &Request) -> Result<(Streams, Reply)> {
-        timeout(SETUP_TIMEOUT, async {
+    async fn request(
+        conn: &Connection,
+        req: &Request,
+        budget: Duration,
+    ) -> Result<(Streams, Reply)> {
+        timeout(budget, async {
             let (mut s, mut r) = conn.open_bi().await?;
             wire::write(&mut s, req).await?;
             let reply = wire::read(&mut r).await?;
@@ -1280,7 +1284,22 @@ impl Node {
             .map_err(PeerDialError)?;
         let peer_id = conn.remote_id();
         let permit = self.outgoing_streams.acquire(peer_id).await?;
-        let (streams, reply) = match Self::request(&conn, req).await {
+        // The UI's Connect action fetches an in-memory service list. If the
+        // peer restarted, a cached direct path can look live until QUIC times
+        // out. Retry this read-only probe early, without shortening TCP setup,
+        // closing other streams or cutting into a fresh dial's setup budget.
+        let budget = if cached
+            && matches!(req, Request::Services)
+            && conn
+                .paths()
+                .iter()
+                .any(|path| path.is_selected() && path.is_ip())
+        {
+            Duration::from_secs(2)
+        } else {
+            SETUP_TIMEOUT
+        };
+        let (streams, reply) = match Self::request(&conn, req, budget).await {
             Ok(result) => result,
             Err(error) => {
                 let transport_error = error.is::<tokio::time::error::Elapsed>()
@@ -1313,7 +1332,7 @@ impl Node {
                     conn.remote_id() == peer_id,
                     "peer changed during stream retry"
                 );
-                let result = Self::request(&conn, req).await?;
+                let result = Self::request(&conn, req, SETUP_TIMEOUT).await?;
                 // A fallback can be older than the stalled connection. Prefer the
                 // one that answered so the next stream avoids another timeout.
                 if let Some(list) = self.connections.lock().unwrap().get_mut(&id)
@@ -1553,7 +1572,7 @@ impl Node {
                     let (tcp,_) = accepted?; let c = conn.clone(); let id = id.clone(); let n = self.clone();
                     sockets.spawn(async move {
                         let _permit = n.outgoing_streams.acquire(c.remote_id()).await?;
-                        let ((s,r),reply) = Self::request(&c, &Request::ReverseConnect { id }).await?;
+                        let ((s,r),reply) = Self::request(&c, &Request::ReverseConnect { id }, SETUP_TIMEOUT).await?;
                         reply.check()?;
                         crate::tcp::bridge(tcp,s,r,n.cancel.clone()).await
                     });
