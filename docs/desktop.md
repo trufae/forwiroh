@@ -40,6 +40,10 @@ rootless VPN **exit** remain active while the desktop app runs in the background
 
 ## Linux / GTK4 and Vala
 
+Launch with `FORWIROH_REQUIRE_HYBRID=1` to require X25519MLKEM768.
+Quit an existing instance first. **Version & crypto** shows the active
+policy. The selected peer's status includes its negotiated group and timings.
+
 Install GTK4 >= 4.8, json-glib >= 1.6, Vala, Meson, Ninja, a C compiler and Rust.
 For Debian/Ubuntu, native development packages are:
 

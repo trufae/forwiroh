@@ -64,14 +64,14 @@ namespace Forwiroh {
             path = state_path ?? Environment.get_variable ("FORWIROH_STATE") ??
                 Path.build_filename (Environment.get_user_state_dir (), "forwiroh-gtk");
         }
-        public async void open (string name = "Linux") throws Error {
+        public async void open (string name = "Linux", bool require_hybrid = false) throws Error {
             if (ready || opening || closing) throw new CoreError.FAILED ("Networking is already starting or stopped");
             opening = true;
             void* opened = null;
             string? failure = null;
             new Thread<void*> ("forwiroh-open", () => {
                 unowned string? error;
-                opened = Native.open_desktop (path, name, out error);
+                opened = Native.open_desktop_with_flags (path, name, require_hybrid ? Native.REQUIRE_HYBRID : 0, out error);
                 if (error != null) failure = take_string (error);
                 Idle.add (() => { open.callback (); return Source.REMOVE; });
                 return null;

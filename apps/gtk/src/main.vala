@@ -12,6 +12,15 @@ namespace Forwiroh {
         widget.clicked.connect (() => action ());
         return widget;
     }
+    private string connection_summary (Json.Object peer) {
+        if (!boolean (peer, "connected")) return "Disconnected";
+        string summary = "Connected · " + text (peer, "path", "Iroh") + " · " + text (peer, "key_exchange_group", "Unknown exchange");
+        if (peer.has_member ("rtt_us") && !peer.get_null_member ("rtt_us"))
+            summary += " · RTT %.2f ms".printf (peer.get_int_member ("rtt_us") / 1000.0);
+        if (peer.has_member ("handshake_us") && !peer.get_null_member ("handshake_us"))
+            summary += " · Setup %.2f ms".printf (peer.get_int_member ("handshake_us") / 1000.0);
+        return summary;
+    }
     private delegate void GtkAction ();
 
     public class Window : Gtk.ApplicationWindow {
@@ -31,6 +40,7 @@ namespace Forwiroh {
         private Json.Array pending = new Json.Array ();
         private string selected = "";
         private string identity = "";
+        private bool require_hybrid = false;
         private bool refreshing = false;
         private bool refresh_again = false;
         private bool quitting = false;
@@ -93,7 +103,12 @@ namespace Forwiroh {
             startup.begin ();
         }
         private async void startup () {
-            try { yield core.open (); if (!quitting) { pair_button.sensitive = true; status.label = "Networking active"; yield refresh (); if (Environment.get_variable ("FORWIROH_UI_SMOKE") == "1") yield smoke_ui (); } }
+            string policy = Environment.get_variable ("FORWIROH_REQUIRE_HYBRID") ?? "0";
+            if (policy != "0" && policy != "1") {
+                show_error ("FORWIROH_REQUIRE_HYBRID must be 0 or 1");
+                return;
+            }
+            try { yield core.open ("Linux", policy == "1"); if (!quitting) { pair_button.sensitive = true; status.label = "Networking active"; yield refresh (); if (Environment.get_variable ("FORWIROH_UI_SMOKE") == "1") yield smoke_ui (); } }
             catch (Error e) {
                 show_error (e.message);
                 detail.append (label ("Could not start networking. State directory: " + core.path, true));
@@ -135,6 +150,7 @@ namespace Forwiroh {
                 try {
                     var snapshot = yield core.request (make_command ("status"));
                     var obj = snapshot.get_object ();
+                    require_hybrid = boolean (obj, "require_hybrid");
                     identity = text (obj, "id"); tunnels = array (obj, "tunnels");
                     var next = array (obj, "peers");
                     // Keep form entry and keyboard focus when only connection state changes.
@@ -147,7 +163,7 @@ namespace Forwiroh {
                     if (changed) rebuild_peers ();
                     for (uint i = 0; i < peers.get_length (); i++) {
                         var peer = peers.get_object_element (i);
-                        if (text (peer, "id") == selected) peer_status.label = boolean (peer, "connected") ? "Connected · " + text (peer, "path", "Iroh") : "Disconnected";
+                        if (text (peer, "id") == selected) peer_status.label = connection_summary (peer);
                     }
                     rebuild_tunnels ();
                     var requests = yield core.request (make_command ("peer_pending"));
@@ -198,7 +214,7 @@ namespace Forwiroh {
             clear_box (detail); stack.visible_child_name = "peer";
             var heading = label (text (peer, "name")); heading.add_css_class ("title-1"); detail.append (heading);
             detail.append (label (selected, true));
-            peer_status = label (boolean (peer, "connected") ? "Connected · " + text (peer, "path", "Iroh") : "Disconnected"); detail.append (peer_status);
+            peer_status = label (connection_summary (peer)); detail.append (peer_status);
             var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
             var connect = button ("Connect / refresh", () => connect_peer.begin (selected)); row.append (connect);
             row.append (button ("Disconnect", () => { var cmd = peer_command ("peer_disconnect"); run.begin (cmd, "Disconnected"); })); detail.append (row);
@@ -378,6 +394,7 @@ namespace Forwiroh {
         private Gtk.Window show_about () {
             var content = new Gtk.Box (Gtk.Orientation.VERTICAL, 16);
             content.append (label ("Forwiroh " + Native.version ()));
+            if (core.ready) content.append (label (require_hybrid ? "X25519MLKEM768 required" : "Classical fallback allowed"));
             content.append (label ("Iroh · QUIC · TLS 1.3\nIdentity: Ed25519 · 256-bit public key"));
             try {
                 var crypto = parse (take_string (Native.crypto_info ())).get_object ();

@@ -6,8 +6,10 @@ namespace Native {
     public unowned string crypto_info ();
     [CCode (cname = "forwiroh_qr_code")]
     public unowned string qr_code (string text);
-    [CCode (cname = "forwiroh_open_desktop")]
-    public void* open_desktop (string path, string name, out unowned string? error);
+    [CCode (cname = "FORWIROH_REQUIRE_HYBRID")]
+    public const uint REQUIRE_HYBRID;
+    [CCode (cname = "forwiroh_open_desktop_with_flags")]
+    public void* open_desktop_with_flags (string path, string name, uint flags, out unowned string? error);
     [CCode (cname = "forwiroh_command")]
     public unowned string command (void* handle, string json);
     [CCode (cname = "forwiroh_next_event")]

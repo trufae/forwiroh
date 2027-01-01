@@ -37,8 +37,9 @@ async void smoke () throws Error {
     uint timer = Timeout.add (10, () => { heartbeat++; return Source.CONTINUE; });
     Error? failure = null;
     try {
-        yield home.open ("home"); yield phone.open ("phone");
+        yield home.open ("home", true); yield phone.open ("phone");
         var initial = yield home.request (make_command ("status"));
+        assert (boolean (initial.get_object (), "require_hybrid"));
         string home_id = text (initial.get_object (), "id");
         var phone_status = yield phone.request (make_command ("status"));
         string phone_id = text (phone_status.get_object (), "id");
