@@ -1,5 +1,11 @@
 # Native iOS build and device validation
 
+Under **Crypto information**, enable **Require hybrid key exchange** to
+require X25519MLKEM768 for peer traffic. Stop tunnels and VPN first. Confirming
+restarts networking and preserves paired devices. The app and packet tunnel
+read the same setting from the App Group. Peer details show the negotiated
+key exchange, path RTT and connection setup time.
+
 Requirements: Xcode with Swift 6 and an iOS SDK, and Rust installed with rustup:
 
 ```sh

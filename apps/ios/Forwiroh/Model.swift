@@ -8,6 +8,9 @@ struct Peer: Identifiable {
     let device: String
     let connected: Bool
     let path: String?
+    let keyExchangeGroup: String?
+    let rtt: String?
+    let handshake: String?
     let policy: [String: Any]
     init?(_ value: [String: Any]) {
         guard let id = value["id"] as? String, let name = value["name"] as? String else { return nil }
@@ -15,6 +18,13 @@ struct Peer: Identifiable {
         device = value["device"] as? String ?? "device"
         connected = value["connected"] as? Bool ?? false
         path = value["path"] as? String
+        keyExchangeGroup = value["key_exchange_group"] as? String
+        func milliseconds(_ key: String) -> String? {
+            guard let us = value[key] as? Double else { return nil }
+            return String(format: "%.2f ms", us / 1000)
+        }
+        rtt = milliseconds("rtt_us")
+        handshake = milliseconds("handshake_us")
         policy = value["policy"] as? [String: Any] ?? [:]
     }
 }
@@ -119,6 +129,7 @@ struct Tunnel: Identifiable {
 @MainActor
 final class Model: ObservableObject {
     @Published var peers: [Peer] = []
+    @Published private(set) var requireHybrid = false
     @Published var tunnels: [Tunnel] = []
     @Published var error: String?
     @Published var notice: String?
@@ -199,6 +210,21 @@ final class Model: ObservableObject {
             await openCore()
         }
     }
+    var canChangeHybrid: Bool {
+        ready && !opening && !handoff && !pairing && !vpnRunning && tunnels.isEmpty
+    }
+    func setRequireHybrid(_ required: Bool) async {
+        guard canChangeHybrid, let previous = core, required != requireHybrid else { return }
+        do { try RustCore.saveRequireHybrid(required) }
+        catch { self.error = error.localizedDescription; return }
+        handoff = true
+        ready = false
+        core = nil
+        peers.removeAll()
+        await Task.detached { previous.close() }.value
+        handoff = false
+        await openCore()
+    }
     func suspend() async {
         foreground = false
         let previous = core; core = nil; ready = false
@@ -233,9 +259,9 @@ final class Model: ObservableObject {
                 } catch { self.error = "Cannot restore forwarding: \(error.localizedDescription)" }
             }
             try RustCore.saveForwards(Array(forwardCommands.values))
-            core.events { [weak self] data in
-                Task { @MainActor [weak self] in
-                    guard let self,
+            core.events { [weak self, weak core] data in
+                Task { @MainActor [weak self, weak core] in
+                    guard let self, let core, self.core === core,
                           let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
                     if event["event"] as? String == "access_request" {
                         print("Forwiroh access: \(event)")
@@ -314,6 +340,7 @@ final class Model: ObservableObject {
         do {
             let data = try await request(["op": "status"])
             guard core === statusCore else { return }
+            requireHybrid = data["require_hybrid"] as? Bool ?? false
             updateVPNStatus(data)
             peers = (data["peers"] as? [[String: Any]] ?? []).compactMap(Peer.init)
             tunnels = (data["tunnels"] as? [[String: Any]] ?? []).compactMap { t in

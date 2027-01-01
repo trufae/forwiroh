@@ -141,6 +141,11 @@ struct PeerView: View {
                 Section("Connection") {
                     Text(peer.id).font(.caption.monospaced()).textSelection(.enabled)
                     Text(connecting ? "Connecting…" : peer.connected ? "Connected · \(peer.path ?? "unknown")" : "Disconnected")
+                    if peer.connected {
+                        LabeledContent("Key exchange", value: peer.keyExchangeGroup ?? "Unknown")
+                        if let rtt = peer.rtt { LabeledContent("Round trip", value: rtt) }
+                        if let handshake = peer.handshake { LabeledContent("Connection setup", value: handshake) }
+                    }
                     Button { Task { await connect(showFeedback: true) } } label: {
                         HStack {
                             if connecting { ProgressView() }
@@ -380,6 +385,8 @@ struct TCPClientView: View {
 }
 
 struct CryptoInfoView: View {
+    @EnvironmentObject private var model: Model
+    @State private var confirmChange = false
     private let info = RustCore.cryptoInfo
     var body: some View {
         List {
@@ -388,6 +395,18 @@ struct CryptoInfoView: View {
                 LabeledContent("Public key", value: "\(info["public_key_bits"] as? Int ?? 0) bits (32 bytes)")
                 LabeledContent("Private seed", value: "\(info["secret_seed_bits"] as? Int ?? 0) bits (32 bytes)")
                 LabeledContent("Key storage", value: "Apple Keychain · this device only")
+            }
+            Section {
+                Toggle("Require hybrid key exchange", isOn: Binding(
+                    get: { model.requireHybrid }, set: { _ in confirmChange = true }
+                )).disabled(!model.canChangeHybrid)
+                    .confirmationDialog("Restart networking?", isPresented: $confirmChange, titleVisibility: .visible) {
+                        Button(model.requireHybrid ? "Allow classical fallback" : "Require hybrid") {
+                            Task { await model.setRequireHybrid(!model.requireHybrid) }
+                        }
+                    } message: { Text("Current peer connections will close. Paired devices stay saved.") }
+            } footer: {
+                Text("Applies to the app and VPN. When required, peers must support X25519MLKEM768. Stop tunnels and VPN before changing this setting.")
             }
             Section("Encrypted peer transport") {
                 LabeledContent("Transport", value: info["transport"] as? String ?? "Unknown")

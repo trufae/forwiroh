@@ -30,6 +30,17 @@ final class RustCore: @unchecked Sendable {
             return root.appendingPathComponent("State", isDirectory: true)
         }
     }
+    // The app and packet tunnel take turns owning the same endpoint. An unreadable
+    // policy must fail startup instead of silently enabling classical fallback.
+    private static func requireHybrid() throws -> Bool {
+        let url = try stateURL.appendingPathComponent("require-hybrid.json")
+        do { return try JSONDecoder().decode(Bool.self, from: Data(contentsOf: url)) }
+        catch CocoaError.fileReadNoSuchFile { return false }
+    }
+    static func saveRequireHybrid(_ required: Bool) throws {
+        let url = try stateURL.appendingPathComponent("require-hybrid.json")
+        try JSONEncoder().encode(required).write(to: url, options: .atomic)
+    }
     static func saveVPNError(_ message: String?) {
         guard let root = try? stateURL else { return }
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -80,12 +91,13 @@ final class RustCore: @unchecked Sendable {
     }
     init() throws {
         let path = try Self.stateURL.path
+        let flags: UInt32 = try Self.requireHybrid() ? FORWIROH_REQUIRE_HYBRID : 0
         let key = try Self.identity()
         var error: UnsafeMutablePointer<CChar>?
         let pointer = key.withUnsafeBytes { bytes in
             path.withCString { path in
                 // UIDevice.name can contain more than the protocol's 64-byte name limit.
-                "iPhone".withCString { name in forwiroh_open(path, name, bytes.bindMemory(to: UInt8.self).baseAddress, &error) }
+                "iPhone".withCString { name in forwiroh_open_with_flags(path, name, bytes.bindMemory(to: UInt8.self).baseAddress, flags, &error) }
             }
         }
         guard let pointer else {
