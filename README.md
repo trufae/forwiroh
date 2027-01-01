@@ -145,6 +145,21 @@ and Windows use `min-size`, which aborts on panic. Android retains unwinding
 because its network-interface dependency catches the absence of a Java context.
 See the [size measurements](docs/swiftpm.md#binary-size).
 
+### OpenWrt
+
+[`packaging/openwrt`](packaging/openwrt) contains an OpenWrt package that
+installs the CLI, a procd service and a UCI config (`/etc/config/forwiroh`).
+Add it to a current OpenWrt tree as a local feed:
+
+```sh
+echo "src-link forwiroh /path/to/forwiroh/packaging/openwrt" >> feeds.conf
+./scripts/feeds update forwiroh && ./scripts/feeds install forwiroh
+make package/forwiroh/compile V=s
+```
+
+See the [OpenWrt packaging notes](packaging/openwrt/README.md) for requirements
+and service options.
+
 ## Embed with SwiftPM
 
 `import Forwiroh` gives your application an async Swift API for pairing, peer
